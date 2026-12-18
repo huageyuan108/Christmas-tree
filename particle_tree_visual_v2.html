@@ -1,0 +1,357 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>MAGIC CHRISTMAS · 粒子圣诞树视觉复现 v2（几何方向修正）</title>
+<link rel="stylesheet" href="https://miaoda.feishu.cn/fonts/css2?family=Great+Vibes&family=Cinzel&display=swap">
+<style>
+*{box-sizing:border-box}html,body{margin:0;height:100%;height:100dvh;overflow:hidden;background:#05051a;color:#ffeeda;font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;user-select:none;-webkit-user-select:none}
+#gl{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+#brand{position:fixed;top:calc(env(safe-area-inset-top,0px) + 16px);left:0;right:0;text-align:center;z-index:2;pointer-events:none;font-family:Cinzel,Georgia,serif;font-size:11px;letter-spacing:.34em;text-indent:.34em;color:rgba(255,232,200,.55)}
+#merry{position:fixed;left:0;right:0;bottom:calc(env(safe-area-inset-bottom,0px) + 11vh);text-align:center;z-index:2;pointer-events:none;opacity:0}
+#merry span{font-family:"Great Vibes","Snell Roundhand","Brush Script MT",cursive;font-size:clamp(42px,6vw,88px);background:linear-gradient(180deg,#fff8e6,#ffe3ad 45%,#e8a94e);-webkit-background-clip:text;background-clip:text;color:transparent;filter:drop-shadow(0 0 14px rgba(255,192,96,.55))}
+#ctrl{position:fixed;z-index:3;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom,0px) + 14px);display:flex;gap:8px}
+button{background:rgba(22,16,46,.55);color:#ffefcf;border:1px solid rgba(255,222,176,.32);border-radius:999px;padding:9px 16px;font-size:13px;cursor:pointer;backdrop-filter:blur(8px)}
+#hint{position:fixed;z-index:2;left:0;right:0;bottom:calc(env(safe-area-inset-bottom,0px) + 62px);text-align:center;font-size:11.5px;color:rgba(255,232,200,.5);pointer-events:none}
+#fallback{position:fixed;inset:0;display:none;align-items:center;justify-content:center;z-index:5;background:#05051a;text-align:center;padding:24px}
+</style></head><body>
+<canvas id="gl"></canvas>
+<div id="brand">600,000 PARTICLES · MAGIC CHRISTMAS</div>
+<div id="merry"><span>Merry Christmas</span></div>
+<div id="hint">拖动可旋转</div>
+<div id="ctrl"><button id="pause">暂停</button><button id="replay">↻ 重播</button></div>
+<div id="fallback">WebGL 不可用，换一个浏览器试试</div>
+<script>
+"use strict";
+/* v2 几何方向修正（只修方向，不改风格/数量/背景/烟花）
+   根因定位（v1 代码表面映射本身未反：t=0→y=Y0=-1.05 底部 profile≈0.97 宽，
+   t=1→y=1.00 顶部 profile≈0.02 窄；persp o[5]>0、look 上向为 +Y，均无 Y 翻转；
+   星 cy=1.08 在树顶 1.00 之上，地面光环在 Y0，文字 DOM 正常）：
+   真根因（投影数学复核发现）：look() 里 x 轴写成 xx=-zz,xz=zx，
+   正确应为 up×z=(zz,0,-zx)。x 轴反号使 y 轴=y? 由叉乘连带反号
+   （yy≈-1），整个场景 Y 轴翻转、树真倒立（星渲染到下方、地面光环到上方，
+   DOM 文字不受影响故文字正常）。persp o[5]>0 本身无翻转，profile/y 映射无误。
+   修正 look() 符号后 NDC 顶部 y>底部 y。此外还有密度/亮度/溢出的感知加重因素：
+   1) 簇中心 t=pow(rnd,.82) 密度随 t 增大向顶部偏置，且每高度粒子数未按
+      轮廓周长/面积缩放：顶部周长小却塞入相对过多粒子，加色叠亮成宽亮帽；
+      底部面积大粒子摊薄发暗，看似收窄汇聚。
+   2) 簇 sig 下限 0.035 与顶部 profile(t=.985)≈0.055 同量级，切向 along=
+      gauss*sig*1.9、径向 cap 放行 radial<=1.22，顶部粒子大量溢出轮廓；
+      down 下移只降 y 不收 x/z，把顶部宽度拖到上中部。
+   3) t>.82 全体暖白高亮，顶部亮度权重过高；底部内层暗色占多。
+   4) 星光晕 hr 最大 0.57、y 展开 ±0.51，在树顶形成宽光帽，冒充树冠宽度。
+   5) tilt=+.06 使树顶朝相机倾、透视放大顶部。丝带 +.045 固定外扩在顶部
+      相对轮廓占比也过大。
+   修正：粒子数按 profile 周长权重采样（底部多、顶部少）；sig 随 profile
+   缩放且簇偏移后硬钳制 radial<=1.02（t>.92 时 <=0.92 并向轴收束成尖）；
+   y 钳制 [Y0,Y0+TH]；顶部不再全体高亮、底部外层提亮；星光晕收窄；
+   tilt 默认 0。统一约定 Y 向上：树顶 y=1.00 半径→0，树底 y=-1.05 半径最大。
+   视觉标准：从不熬夜《6.3 Astra纯代码60万颗粒子圣诞树》
+   树体=微小发光粒子体积采样+空间噪声+枝叶暗示场（斜螺旋密度调制，非横向圆盘）
+   禁实体枝管/椭圆叶片。固定种子。默认约22万树粒子，?q=full 约60万总粒子，FPS自动降档。 */
+var TAU=Math.PI*2, LOOP=28, Y0=-1.05, TH=2.05;
+function clamp(x,a,b){return x<a?a:x>b?b:x}
+function ease(a,b,x){var t=clamp((x-a)/(b-a),0,1);return t*t*(3-2*t)}
+var seedState=20261218>>>0;
+function rnd(){seedState|=0;seedState=seedState+0x6D2B79F5|0;var t=Math.imul(seedState^seedState>>>15,1|seedState);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}
+function gauss(){return (rnd()+rnd()+rnd()-1.5)*0.6667}
+var canvas=document.getElementById("gl"), gl=null;
+try{gl=canvas.getContext("webgl",{alpha:false,antialias:true,depth:false,stencil:false,powerPreference:"high-performance"})}catch(e){}
+if(!gl){document.getElementById("fallback").style.display="flex";throw new Error("no webgl")}
+gl.disable(gl.DEPTH_TEST);
+var qFull=/[?&]q=full\b/.test(location.search), qLow=/[?&]q=low\b/.test(location.search);
+var mobile=/Android|iPhone|iPad/i.test(navigator.userAgent);
+var TREE_N=qFull?460000:(qLow?110000:220000);
+var FULL={tree:TREE_N,orn:qFull?36000:18000,ribbon:qFull?42000:26000,star:qFull?20000:12000,ground:qFull?24000:14000,snow:8000,fire:8640};
+/* 矩阵 */
+function mul(a,b){var o=new Float32Array(16),i,j,k,s;for(j=0;j<4;j++)for(i=0;i<4;i++){s=0;for(k=0;k<4;k++)s+=a[k*4+i]*b[j*4+k];o[j*4+i]=s}return o}
+function persp(f,asp,n,fa){var t=1/Math.tan(f/2),o=new Float32Array(16);o[0]=t/asp;o[5]=t;o[10]=(fa+n)/(n-fa);o[11]=-1;o[14]=2*fa*n/(n-fa);return o}
+function look(e,c){var zx=e[0]-c[0],zy=e[1]-c[1],zz=e[2]-c[2],l=Math.hypot(zx,zy,zz);zx/=l;zy/=l;zz/=l;var xx=zz,xy=0,xz=-zx;l=Math.hypot(xx,xz)||1;xx/=l;xz/=l;var yx=zy*xz-zz*xy,yy=zz*xx-zx*xz,yz=zx*xy-zy*xx;var o=new Float32Array(16);o[0]=xx;o[1]=yx;o[2]=zx;o[4]=xy;o[5]=yy;o[6]=zy;o[8]=xz;o[9]=yz;o[10]=zz;o[12]=-(xx*e[0]+xy*e[1]+xz*e[2]);o[13]=-(yx*e[0]+yy*e[1]+yz*e[2]);o[14]=-(zx*e[0]+zy*e[1]+zz*e[2]);o[15]=1;return o}
+function rotY(a){var c=Math.cos(a),s=Math.sin(a),o=new Float32Array(16);o[0]=c;o[2]=-s;o[5]=1;o[8]=s;o[10]=c;o[15]=1;return o}
+function rotX(a){var c=Math.cos(a),s=Math.sin(a),o=new Float32Array(16);o[0]=1;o[5]=c;o[6]=s;o[9]=-s;o[10]=c;o[15]=1;return o}
+/* 缓冲/程序 */
+var ALLB=[],ALLP=[];
+function buf(a){var b=gl.createBuffer();ALLB.push(b);gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.bufferData(gl.ARRAY_BUFFER,a,gl.STATIC_DRAW);return b}
+function prog(vs,fs,names){function sh(t,s){var h=gl.createShader(t);gl.shaderSource(h,s);gl.compileShader(h);if(!gl.getShaderParameter(h,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(h));return h}
+var p=gl.createProgram();gl.attachShader(p,sh(gl.VERTEX_SHADER,vs));gl.attachShader(p,sh(gl.FRAGMENT_SHADER,fs));gl.linkProgram(p);
+if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw new Error(gl.getProgramInfoLog(p));
+var u={},a={};names.forEach(function(n){u[n]=gl.getUniformLocation(p,n)});ALLP.push(p);return{p:p,u:u,a:a}}
+var MAXA=gl.getParameter(gl.MAX_VERTEX_ATTRIBS);
+function bind(pr,specs){for(var i=0;i<MAXA;i++)gl.disableVertexAttribArray(i);
+for(var j=0;j<specs.length;j++){var loc=pr.a[specs[j][0]];if(loc===undefined)loc=pr.a[specs[j][0]]=gl.getAttribLocation(pr.p,specs[j][0]);if(loc<0)continue;
+if(specs[j][1]){gl.bindBuffer(gl.ARRAY_BUFFER,specs[j][1]);gl.enableVertexAttribArray(loc);gl.vertexAttribPointer(loc,specs[j][2],gl.FLOAT,false,0,0)}else gl.vertexAttrib1f(loc,0)}}
+/* 背景：深蓝紫星空+左青绿右紫极光+远星+光核十字星芒 */
+var BG=prog("attribute vec2 aPos;varying vec2 vUv;void main(){vUv=aPos;gl_Position=vec4(aPos,0.,1.);}",
+["precision highp float;varying vec2 vUv;uniform float uTime,uAspect,uCore,uDim,uAurora;",
+"float ss(float a,float b,float x){float t=clamp((x-a)/(b-a),0.,1.);return t*t*(3.-2.*t);}",
+"float hash(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}",
+"float noise(vec2 p){vec2 i=floor(p),f=fract(p),u=f*f*(3.-2.*f);return mix(mix(hash(i),hash(i+vec2(1,0)),u.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),u.x),u.y);}",
+"float fbm(vec2 p){float v=0.,a=.5;for(int i=0;i<5;i++){v+=a*noise(p);p=mat2(1.6,1.2,-1.2,1.6)*p;a*=.5;}return v;}",
+"void main(){vec2 uv=vec2(vUv.x*uAspect,vUv.y);float t=uTime;vec3 col=vec3(.010,.012,.052);",
+"float r=length(uv*vec2(.85,1.));col+=vec3(.05,.022,.14)*exp(-r*r*1.3)+vec3(.016,.01,.06)*exp(-r*r*.25);",
+"float vp=ss(1.02,.2,vUv.y)*ss(-.98,-.42,vUv.y);",
+"float m1=ss(1.,.05,abs((vUv.x+.62)/.56));float w1=fbm(vec2(vUv.x*2.2+t*.035,vUv.y*1.1-t*.04));",
+"float a1=smoothstep(.44,.8,fbm(vec2(vUv.x*9.+w1*1.8+t*.055,vUv.y*1.35-t*.19))*.68+w1*.42)*m1*vp;",
+"col+=vec3(.05,.86,.62)*a1*.5*uAurora+vec3(.1,.42,.9)*a1*a1*.2*uAurora;",
+"float m2=ss(1.,.05,abs((vUv.x-.6)/.58));float w2=fbm(vec2(vUv.x*2.-t*.03+7.3,vUv.y-t*.03));",
+"float a2=smoothstep(.44,.82,fbm(vec2(vUv.x*8.2+w2*1.9-t*.05+3.1,vUv.y*1.45-t*.21))*.66+w2*.44)*m2*vp;",
+"col+=vec3(.46,.24,.95)*a2*.5*uAurora+vec3(.86,.24,.74)*a2*a2*.18*uAurora;",
+"vec2 sp=uv*96.,cell=floor(sp),f=fract(sp)-.5;float h=hash(cell);vec2 off=(vec2(hash(cell+13.7),hash(cell+5.1))-.5)*.5;",
+"col+=vec3(.78,.85,1.)*ss(.1,0.,length(f-off))*step(.84,h)*(.45+.55*fract(h*91.7))*(.5+.5*sin(t*(1.4+h*2.2)+h*60.))*.9;",
+"vec2 sp2=uv*210.+23.,c2=floor(sp2),f2=fract(sp2)-.5;float h2=hash(c2);",
+"col+=vec3(.75,.8,1.)*ss(.16,0.,length(f2))*step(.93,h2)*(.3+.5*sin(t*2.+h2*40.))*.5;",
+"vec2 cuv=vUv*vec2(uAspect,1.);float rc=length(cuv);",
+"float glow=exp(-rc*rc*9.)*1.05+exp(-rc*3.4)*.3;",
+"float spike=exp(-abs(cuv.y)*52.)*exp(-abs(cuv.x)*4.2)*.8+exp(-abs(cuv.x)*52.)*exp(-abs(cuv.y)*5.)*.45;",
+"col+=mix(vec3(1.,.5,.26),vec3(1.,.93,.86),exp(-rc*4.))*(glow+spike)*uCore*1.15;",
+"col+=vec3(.3,.13,.05)*exp(-pow((vUv.y+.86)*3.2,2.))*.35*uAurora;",
+"col*=(1.-.34*smoothstep(.55,1.45,r))*uDim;col=col/(1.+col*.3);gl_FragColor=vec4(col,1.);}"].join("\n"),
+["uTime","uAspect","uCore","uDim","uAurora"]);
+var bgBuf=buf(new Float32Array([-1,-1,1,-1,-1,1,1,1]));
+/* 通用粒子：光轨起点→螺旋聚合→成形，闪烁漂浮，深度压暗背面 */
+var PT=prog(["attribute vec3 aPos;attribute vec3 aStart;attribute vec3 aColor;attribute float aSize;attribute float aSeed;attribute float aU;",
+"uniform mat4 uMV,uP;uniform float uTime,uAssemble,uReveal,uScale,uOpacity,uTwinkle,uShade,uGlow;",
+"varying vec3 vC;varying float vA;",
+"vec3 hsv(vec3 c){vec3 p=abs(fract(c.xxx+vec3(1.,2./3.,1./3.))*6.-3.);return c.z*mix(vec3(1.),clamp(p-1.,0.,1.),c.y);}",
+"void main(){float vis=step(aU,uReveal);",
+"float a=uTime*(.55+.1*aSeed),ca=cos(a),sa=sin(a);",
+"vec3 sp=vec3(ca*aStart.x-sa*aStart.y,sa*aStart.x+ca*aStart.y,aStart.z)*(1.+.035*sin(uTime*1.7+aSeed*9.));",
+"float pr=clamp((uAssemble-aSeed*.22)/.78,0.,1.),e=pr*pr*(3.-2.*pr);",
+"vec3 pos=mix(sp,aPos,e);float kk=sin(e*3.14159);",
+"pos.x+=kk*sin(aSeed*57.)*.24;pos.z+=kk*cos(aSeed*57.)*.24;pos.y+=kk*sin(aSeed*23.+aPos.y*3.)*.1;",
+"float r0=length(aStart.xy);float hue=fract(.02+atan(aStart.y,aStart.x)/6.28318+r0*.42+uTime*.035);",
+"vec3 sw=hsv(vec3(hue,.8,1.))*(.24+.17*sin(uTime*2.+r0*13.));",
+"vec3 col=mix(sw,aColor,smoothstep(.05,.72,e));",
+"pos.x+=sin(uTime*.85+aPos.y*2.1+aSeed*6.28)*.0045*e;pos.z+=cos(uTime*.7+aPos.y*1.7+aSeed*4.4)*.0045*e;",
+"pos.y+=sin(uTime*.6+aSeed*31.)*.003*e;",
+"col*=uGlow*(1.-uTwinkle+uTwinkle*(.62+.38*sin(uTime*(1.1+3.2*fract(aSeed*13.7))+aSeed*40.)));",
+"float head=smoothstep(uReveal-.06,uReveal,aU)*step(uReveal,.995);col+=vec3(1.,.58,.3)*head*.9;",
+"vec4 mv=uMV*vec4(pos,1.);gl_Position=uP*mv;",
+"col*=mix(1.-uShade*.55,1.,smoothstep(-5.6,-3.4,mv.z));",
+"gl_PointSize=clamp(aSize*uScale*(4.4/max(.2,-mv.z)),1.,54.*uScale)*(.9+.2*fract(aSeed*3.1))*sqrt(uGlow);",
+"vA=uOpacity*vis;vC=col;}"].join("\n"),
+"precision mediump float;varying vec3 vC;varying float vA;void main(){vec2 c=gl_PointCoord-.5;float d2=dot(c,c)*4.;if(d2>1.)discard;float a=(exp(-d2*5.)+exp(-d2*1.6)*.22)*vA;vec3 tc=vC*a;tc=tc/(1.+tc*.38);gl_FragColor=vec4(tc,1.);}",
+["uMV","uP","uTime","uAssemble","uReveal","uScale","uOpacity","uTwinkle","uShade","uGlow"]);
+/* 雪 */
+var SN=prog("attribute vec3 aPos;attribute float aSize;attribute float aSeed;uniform mat4 uMV,uP;uniform float uTime,uScale,uOpacity;varying float vA;void main(){float sp=.1+.22*fract(aSeed*7.7);float y=mod(aPos.y-uTime*sp,3.)-1.5;float x=aPos.x+sin(uTime*(.35+aSeed)+aSeed*30.)*.12;float z=aPos.z+cos(uTime*(.3+aSeed*.8)+aSeed*17.)*.09;vec4 mv=uMV*vec4(x,y,z,1.);gl_Position=uP*mv;gl_PointSize=clamp(aSize*uScale*(4.4/max(.2,-mv.z)),1.,22.);vA=uOpacity*smoothstep(-1.5,-1.05,y)*(1.-smoothstep(1.15,1.5,y))*(.3+.7*fract(aSeed*3.3));}",
+"precision mediump float;varying float vA;void main(){vec2 c=gl_PointCoord-.5;float d2=dot(c,c)*4.;if(d2>1.)discard;gl_FragColor=vec4(vec3(.85,.9,1.)*exp(-d2*4.)*vA,1.);}",
+["uMV","uP","uTime","uScale","uOpacity"]);
+/* 烟花 */
+var FW=prog(["attribute vec3 aDir;attribute float aSize;attribute float aSeed;attribute float aSpeed;attribute float aDelay;",
+"uniform mat4 uVP;uniform float uAge,uLife,uScale,uOpacity,uDrag,uGrav,uRot;uniform vec3 uOrigin,uV0,uColor,uColor2;",
+"varying vec3 vC;varying float vA;",
+"void main(){float age=uAge-aDelay;float on=step(0.,age)*step(age,uLife);float lt=clamp(age/uLife,0.,1.);",
+"float ca=cos(uRot),sa=sin(uRot);vec3 d=vec3(ca*aDir.x-sa*aDir.z,aDir.y,sa*aDir.x+ca*aDir.z);",
+"vec3 vel=uV0+d*aSpeed;float drag=(1.-exp(-uDrag*max(age,0.)))/uDrag;",
+"vec3 pos=uOrigin+vel*drag;pos.y-=.5*uGrav*age*age;",
+"gl_Position=uVP*vec4(pos,1.);",
+"gl_PointSize=clamp(aSize*uScale*2.2,1.,30.*uScale)*(1.-lt*.5);",
+"vA=uOpacity*on*(1.-lt)*(1.-lt);vC=mix(uColor,uColor2,lt)*(.7+.6*fract(aSeed*7.));}"].join("\n"),
+"precision mediump float;varying vec3 vC;varying float vA;void main(){vec2 c=gl_PointCoord-.5;float d2=dot(c,c)*4.;if(d2>1.)discard;float a=(exp(-d2*4.5)+exp(-d2*1.4)*.3)*vA;vec3 tc=vC*a;tc=tc/(1.+tc*.35);gl_FragColor=vec4(tc,1.);}",
+["uVP","uAge","uLife","uScale","uOpacity","uDrag","uGrav","uRot","uOrigin","uV0","uColor","uColor2"]);
+/* 数据集 */
+function newSet(n,needU){return{n:n,pos:new Float32Array(n*3),start:new Float32Array(n*3),col:new Float32Array(n*3),size:new Float32Array(n),seed:new Float32Array(n),u:needU?new Float32Array(n):null,buf:null}}
+function upload(s){s.buf={pos:buf(s.pos),start:buf(s.start),col:buf(s.col),size:buf(s.size),seed:buf(s.seed),u:s.u?buf(s.u):null};s.pos=s.start=s.col=s.size=s.seed=s.u=null;return s}
+function trailStart(out,i3){var arm=(rnd()*3)|0,rr=.07+1.04*Math.pow(rnd(),.9),th=arm*TAU/3+rr*3.7+(rnd()-.5)*.85;
+out[i3]=Math.cos(th)*rr;out[i3+1]=Math.sin(th)*rr*.97+.03;out[i3+2]=(rnd()-.5)*.12}
+function profile(t){t=clamp(t,0,1);return .94*Math.pow(1-t,.82)*(1+.04*Math.sin(t*9+1.3))*(1-t*.12)}
+/* 树体：簇中心（斜螺旋枝序暗示）+体积采样噪声疏密 */
+var stats={};
+var treeSet=(function(){var s=newSet(FULL.tree,false),i,i3;
+var NC=1400,cl=[];
+for(i=0;i<NC;i++){var t=1-Math.pow(rnd(),.56);if(t>.99)t=.99; /* 密度∝profile周长，底部多顶部少 */
+var ang=i*2.39996+(rnd()-.5)*1.1; /* 黄金角连续推进，非横向层 */
+var rr=profile(t)*(.18+.82*Math.pow(rnd(),.6));
+cl.push({t:t,ang:ang,rr:rr,x:Math.cos(ang)*rr,y:Y0+t*TH,z:Math.sin(ang)*rr,sig:Math.min(.03+.07*(1-t)*(.6+rnd()*.8),Math.max(.006,profile(t)*.16))});}
+var placed=0,guard=0;
+while(placed<s.n&&guard<s.n*4){guard++;i=placed;i3=i*3;var x,y,z,t,ang,rr,radial;
+if(rnd()<.64){var c=cl[(rnd()*NC)|0];t=c.t;
+var tx=-Math.sin(c.ang),tz=Math.cos(c.ang); /* 切向拉长+下垂，形成枝叶暗示 */
+var along=gauss()*c.sig*1.9,out=gauss()*c.sig,down=Math.abs(gauss())*c.sig*.9;
+x=c.x+tx*along+Math.cos(c.ang)*out;z=c.z+tz*along+Math.sin(c.ang)*out;y=c.y-down+gauss()*c.sig*.55;
+y=clamp(y,Y0,Y0+TH);t=clamp((y-Y0)/TH,0,1);
+ang=Math.atan2(z,x);rr=Math.hypot(x,z);
+var capR=profile(t)*(t>.92?.92:1.02); /* 顶部严格收进轮廓成尖，簇偏移不溢出 */
+if(rr>capR){var sc=capR/Math.max(rr,1e-6);x*=sc;z*=sc;rr=capR}
+radial=rr/Math.max(profile(t),.02);
+}else{t=1-Math.pow(rnd(),.56);if(t>.995)t=.995;ang=rnd()*TAU;
+rr=profile(t)*Math.sqrt(rnd());
+/* 斜螺旋密度场+空间噪声：疏密空隙，调制方向斜向避免圆盘 */
+var field=.52+.48*Math.sin(ang*6-t*30+Math.sin(t*13+ang*2)*2.2);
+var field2=.6+.4*Math.sin(ang*13+t*47+Math.sin(ang*3-t*9)*3);
+if(rnd()>field*field2+.18)continue;
+x=Math.cos(ang)*rr;z=Math.sin(ang)*rr;y=clamp(Y0+t*TH+(rnd()-.5)*.03,Y0,Y0+TH);radial=rr/Math.max(profile(t),.02);}
+s.pos[i3]=x;s.pos[i3+1]=y;s.pos[i3+2]=z;
+/* 颜色绑位置：内玫瑰金暗→暖金→香槟→外/梢暖白，2%红闪 */
+var v,cr,cg,cb,roll=rnd();
+if(roll<.02){v=.14+.2*rnd();cr=1;cg=.18;cb=.12}
+else if(radial<.45){v=.045+.09*rnd();cr=1;cg=.55;cb=.34}
+else if(radial<.78){v=.07+.15*rnd();cr=1;cg=.68;cb=.36}
+else if(roll>.93){v=.11+.2*rnd();cr=1;cg=.9;cb=.72}
+else{v=(.1+.2*rnd())*(1.15-.35*t);cr=1;cg=.78;cb=.46} /* 底部外层更亮，顶部不叠亮成帽 */
+s.col[i3]=cr*v;s.col[i3+1]=cg*v;s.col[i3+2]=cb*v;
+s.size[i]=rnd()<.06?1.9+1.6*rnd():.65+1.25*Math.pow(rnd(),1.7);
+s.seed[i]=rnd();trailStart(s.start,i3);placed++;}
+stats.tree=placed;
+/* 几何约束自检：12 高度区间（自下而上）平均/最大半径 + Y 范围 + 顶底坐标 */
+var bins=[],bi;for(bi=0;bi<12;bi++)bins.push({y0:+(Y0+TH*bi/12).toFixed(3),y1:+(Y0+TH*(bi+1)/12).toFixed(3),n:0,sumR:0,maxR:0});
+var yMin=1e9,yMax=-1e9,topPt=null,botPt=null;
+for(i=0;i<placed;i++){var px=s.pos[i*3],py=s.pos[i*3+1],pz=s.pos[i*3+2],pr=Math.hypot(px,pz);
+bi=clamp(Math.floor((py-Y0)/TH*12),0,11);bins[bi].n++;bins[bi].sumR+=pr;if(pr>bins[bi].maxR)bins[bi].maxR=pr;
+if(py<yMin){yMin=py;botPt=[px,py,pz]}if(py>yMax){yMax=py;topPt=[px,py,pz]}}
+bins.forEach(function(b){b.avgR=b.n?+(b.sumR/b.n).toFixed(4):0;b.maxR=+b.maxR.toFixed(4);delete b.sumR});
+stats.geometry={yMin:+yMin.toFixed(4),yMax:+yMax.toFixed(4),treeTop:[0,Y0+TH,0],treeBottom:[0,Y0,0],
+topParticle:topPt,bottomParticle:botPt,starY:1.08,groundY:Y0,binsBottomToTop:bins};
+if(window.console&&console.table)console.table(bins);
+if(window.console)console.log("[geometry] Ymin",yMin,"Ymax",yMax,"top",topPt,"bottom",botPt);
+return upload(s)})();
+/* 装饰小球：外表面红金白高光点簇 */
+var ornSet=(function(){var s=newSet(FULL.orn,false),per=36,balls=Math.floor(s.n/per),idx=0;
+for(var b=0;b<balls;b++){var t=.04+(1-Math.sqrt(rnd()))*.86,ang=rnd()*TAU,rr=profile(t)*1.01;
+var cx=Math.cos(ang)*rr,cy=Y0+t*TH,cz=Math.sin(ang)*rr,br=.02+.032*Math.pow(rnd(),1.5),pal=rnd(),cr,cg,cb;
+if(pal<.42){cr=1;cg=.68;cb=.2}else if(pal<.7){cr=.95;cg=.08;cb=.06}else if(pal<.88){cr=1;cg=.88;cb=.66}else{cr=1;cg=.3;cb=.42}
+for(var j=0;j<per;j++,idx++){var i3=idx*3,u=rnd()*2-1,ph=rnd()*TAU,sq=Math.sqrt(1-u*u);
+var dx=sq*Math.cos(ph),dy=u,dz=sq*Math.sin(ph),rad=br*Math.pow(rnd(),.45);
+s.pos[i3]=cx+dx*rad;s.pos[i3+1]=cy+dy*rad;s.pos[i3+2]=cz+dz*rad;
+var hl=.5+.6*Math.max(0,dy*.65-dx*.45+dz*.15)+.3*rnd();
+s.col[i3]=cr*hl*.55;s.col[i3+1]=cg*hl*.55;s.col[i3+2]=cb*hl*.55;
+s.size[idx]=1+1.4*rnd();s.seed[idx]=rnd();trailStart(s.start,i3);}}
+stats.orn=idx;return upload(s)})();
+/* 红细螺旋光带：窄带连续，前后靠深度压暗区分 */
+var ribbonSet=(function(){var s=newSet(FULL.ribbon,true),turns=3.65,ph0=.55;
+for(var i=0;i<s.n;i++){var i3=i*3,u=rnd(),v=rnd()-.5;
+var t=clamp(.015+u*.875+v*.016,0,.94),ang=ph0+u*turns*TAU;
+var rr=profile(t)*1.07+.02*(1-t)+.006*Math.sin(u*60);
+s.pos[i3]=Math.cos(ang)*rr;s.pos[i3+1]=Y0+t*TH+.01;s.pos[i3+2]=Math.sin(ang)*rr;s.u[i]=u;
+var edge=Math.abs(v)*2,vv=.1+.13*(1-edge)+.06*rnd();
+if(rnd()<.04){s.col[i3]=vv*1.5;s.col[i3+1]=.62*vv*1.5;s.col[i3+2]=.3*vv*1.5}
+else{s.col[i3]=vv;s.col[i3+1]=.05*vv;s.col[i3+2]=.07*vv}
+s.size[i]=.8+1.2*rnd();s.seed[i]=rnd();trailStart(s.start,i3);}
+return upload(s)})();
+/* 金星 */
+var starSet=(function(){var s=newSet(FULL.star,false),R=.175,ri=.074,cy=1.08,verts=[],k;
+for(k=0;k<10;k++){var a=Math.PI/2+k*Math.PI/5,rad=k%2?ri:R;verts.push([Math.cos(a)*rad,Math.sin(a)*rad])}
+var fillN=Math.floor(s.n*.66);
+for(var i=0;i<s.n;i++){var i3=i*3;
+if(i<fillN){var vi=(rnd()*10)|0,v1=verts[vi],v2=verts[(vi+1)%10],a1=rnd(),b1=rnd();if(a1+b1>1){a1=1-a1;b1=1-b1}
+var x=a1*v1[0]+b1*v2[0],y=cy+a1*v1[1]+b1*v2[1];
+s.pos[i3]=x;s.pos[i3+1]=y;s.pos[i3+2]=(rnd()-.5)*.035;
+var vv=.22+.2*(1-Math.hypot(x,y-cy)/R*.4);
+s.col[i3]=vv;s.col[i3+1]=.72*vv;s.col[i3+2]=.3*vv;s.size[i]=1.1+1.3*rnd();
+}else{var ang=rnd()*TAU,hr=.12+.26*Math.pow(rnd(),2);
+s.pos[i3]=Math.cos(ang)*hr;s.pos[i3+1]=cy+Math.sin(ang)*hr*.72;s.pos[i3+2]=(rnd()-.5)*.12;
+var f=Math.pow(1-(hr-.12)/.26,2),hv=.05+.11*f;
+s.col[i3]=hv;s.col[i3+1]=.72*hv;s.col[i3+2]=.3*hv;s.size[i]=.9+1.4*rnd();}
+s.seed[i]=rnd();trailStart(s.start,i3);}
+return upload(s)})();
+/* 地面光环 */
+var groundSet=(function(){var s=newSet(FULL.ground,false);
+for(var i=0;i<s.n;i++){var i3=i*3,ang=rnd()*TAU;
+var rr=rnd()<.62?.58+.5*Math.sqrt(rnd()):Math.sqrt(rnd())*1.1;
+s.pos[i3]=Math.cos(ang)*rr;s.pos[i3+1]=Y0-.01+(rnd()-.5)*.012;s.pos[i3+2]=Math.sin(ang)*rr;
+var ring=Math.exp(-Math.pow((rr-.92)/.16,2)),v=.03+.17*ring+.05*rnd();
+s.col[i3]=v;s.col[i3+1]=.54*v;s.col[i3+2]=.34*v;
+s.size[i]=.9+1.6*Math.pow(rnd(),1.6);s.seed[i]=rnd();trailStart(s.start,i3);}
+return upload(s)})();
+/* 雪 */
+var snowSet=(function(){var n=FULL.snow,pos=new Float32Array(n*3),size=new Float32Array(n),seed=new Float32Array(n);
+for(var i=0;i<n;i++){pos[i*3]=(rnd()*2-1)*2.5;pos[i*3+1]=(rnd()*2-1)*1.5;pos[i*3+2]=(rnd()*2-1)*1.6;size[i]=.7+1.6*rnd();seed[i]=rnd()}
+return{n:n,buf:{pos:buf(pos),size:buf(size),seed:buf(seed)}}})();
+/* 烟花 */
+var BURSTS=[
+{t:12.10,x:-1.35,y:.72,z:-.35,c:[1,.72,.3],c2:[1,.45,.55],v:[-.12,.55,0]},
+{t:12.75,x:1.38,y:.82,z:-.3,c:[1,.55,.65],c2:[1,.8,.4],v:[.12,.55,0]},
+{t:13.42,x:-1.5,y:.45,z:-.2,c:[.75,.85,1],c2:[1,.9,.7],v:[-.1,.5,0]},
+{t:14.15,x:1.52,y:.5,z:-.25,c:[1,.45,.3],c2:[1,.75,.35],v:[.1,.5,0]},
+{t:14.95,x:-1.28,y:.95,z:-.4,c:[1,.85,.5],c2:[1,.6,.7],v:[-.08,.5,0]},
+{t:15.80,x:1.3,y:.98,z:-.38,c:[1,.7,.35],c2:[.9,.85,1],v:[.08,.5,0]},
+{t:16.65,x:-1.55,y:.68,z:-.3,c:[1,.6,.75],c2:[1,.85,.45],v:[-.12,.52,0]},
+{t:17.35,x:1.55,y:.7,z:-.3,c:[1,.8,.42],c2:[1,.5,.4],v:[.12,.52,0]}];
+BURSTS.forEach(function(b,i){b.rot=i*1.618%TAU});
+var fireSet=(function(){var n=FULL.fire,dir=new Float32Array(n*3),size=new Float32Array(n),seed=new Float32Array(n),speed=new Float32Array(n),delay=new Float32Array(n);
+for(var i=0;i<n;i++){var u=rnd()*2-1,ph=rnd()*TAU,sq=Math.sqrt(1-u*u);
+dir[i*3]=sq*Math.cos(ph);dir[i*3+1]=u;dir[i*3+2]=sq*Math.sin(ph);
+speed[i]=.35+.75*Math.pow(rnd(),.7);delay[i]=rnd()*.12;size[i]=.9+1.8*rnd();seed[i]=rnd()}
+return{n:n,buf:{dir:buf(dir),size:buf(size),seed:buf(seed),speed:buf(speed),delay:buf(delay)}}})();
+/* 视图/交互 */
+var projM=null,baseDist=4.6,scaleU=1,aspect=1;
+function resize(){var dpr=Math.min(window.devicePixelRatio||1,mobile?1.75:2)*renderScale;
+var w=window.innerWidth,h=window.innerHeight,pix=w*h*dpr*dpr;
+if(pix>3600000)dpr*=Math.sqrt(3600000/pix);
+canvas.width=Math.max(2,Math.round(w*dpr));canvas.height=Math.max(2,Math.round(h*dpr));
+gl.viewport(0,0,canvas.width,canvas.height);aspect=w/h;
+projM=persp(.72,aspect,.1,30);
+var halfH=Math.tan(.36);baseDist=clamp(Math.max(4.35,1.02/(halfH*aspect)),4.35,7.2);
+scaleU=canvas.height/900;}
+var renderScale=1,drawFrac=1,tierIdx=0;
+var TIERS=[{f:1,s:1},{f:.75,s:.88},{f:.55,s:.76},{f:.4,s:.64}];
+if(mobile&&(navigator.hardwareConcurrency||8)<=4){tierIdx=1;drawFrac=TIERS[1].f;renderScale=TIERS[1].s}
+window.addEventListener("resize",resize);window.addEventListener("orientationchange",function(){setTimeout(resize,200)});resize();
+var rot=0,rotVel=.12,tilt=0,dragging=false,lastX=0,lastY=0;
+canvas.addEventListener("pointerdown",function(e){dragging=true;lastX=e.clientX;lastY=e.clientY;canvas.setPointerCapture(e.pointerId)});
+canvas.addEventListener("pointermove",function(e){if(!dragging)return;var dx=e.clientX-lastX,dy=e.clientY-lastY;lastX=e.clientX;lastY=e.clientY;rot+=dx*.006;rotVel=dx*.006*60;tilt=clamp(tilt+dy*.003,-.35,.45)});
+function endDrag(){dragging=false}
+canvas.addEventListener("pointerup",endDrag);canvas.addEventListener("pointercancel",endDrag);
+var paused=false,simTime=0,elapsed=0,frozen=null;
+document.getElementById("pause").addEventListener("click",function(){paused=!paused;this.textContent=paused?"继续":"暂停"});
+document.getElementById("replay").addEventListener("click",function(){simTime=0;paused=false;document.getElementById("pause").textContent="暂停"});
+var merryEl=document.getElementById("merry");
+window.__seek=function(s){simTime=s};window.__freeze=function(s){frozen=s};
+window.__play=function(){frozen=null;paused=false};
+window.__info=function(){return{tree:FULL.tree,total:FULL.tree+FULL.orn+FULL.ribbon+FULL.star+FULL.ground+FULL.snow+FULL.fire,drawFrac:drawFrac,tier:tierIdx,time:simTime%LOOP,stats:stats}};
+function drawSet(set,assemble,reveal,opacity,twinkle,shade,glow){
+bind(PT,[["aPos",set.buf.pos,3],["aStart",set.buf.start,3],["aColor",set.buf.col,3],["aSize",set.buf.size,1],["aSeed",set.buf.seed,1],["aU",set.buf.u,1]]);
+gl.uniform1f(PT.u.uAssemble,assemble);gl.uniform1f(PT.u.uReveal,reveal);
+gl.uniform1f(PT.u.uOpacity,opacity);gl.uniform1f(PT.u.uTwinkle,twinkle);
+gl.uniform1f(PT.u.uShade,shade);gl.uniform1f(PT.u.uGlow,glow);
+gl.drawArrays(gl.POINTS,0,Math.max(1,Math.floor(set.n*drawFrac)));}
+var prev=performance.now(),fpsEMA=60,tierTimer=0,goodStreak=0;
+function frame(now){requestAnimationFrame(frame);
+var dt=Math.min(.05,(now-prev)/1000);prev=now;
+if(dt>0)fpsEMA=fpsEMA*.95+(1/dt)*.05;
+if(!qFull){tierTimer+=dt;
+if(tierTimer>2.5){tierTimer=0;
+if(fpsEMA<42&&tierIdx<3){tierIdx++;drawFrac=TIERS[tierIdx].f;renderScale=TIERS[tierIdx].s;resize();goodStreak=0}
+else if(fpsEMA>57&&tierIdx>0){if(++goodStreak>=3){tierIdx--;drawFrac=TIERS[tierIdx].f;renderScale=TIERS[tierIdx].s;resize();goodStreak=0}}
+else goodStreak=0}}
+if(!paused&&frozen===null){simTime+=dt;elapsed+=dt}
+var t=frozen!==null?frozen:((simTime%LOOP)+LOOP)%LOOP;
+if(!dragging){rot+=rotVel*dt;rotVel+=(.12-rotVel)*Math.min(1,dt*.8)}
+var assemble=ease(3.9,6.6,t),reveal=ease(8.7,11.5,t);
+var core=(1-ease(3.2,6,t))*(.72+.28*Math.sin(elapsed*2.4))*ease(0,1.2,t);
+var globe=ease(0,.9,t)*(1-ease(26.2,27.6,t));
+var snowA=ease(4.6,7.6,t)*(1-ease(25.4,26.8,t));
+var camDist=baseDist*(1-.06*assemble);
+var viewM=look([0,.02,camDist],[0,-.08,0]);
+var mv=mul(mul(viewM,rotX(tilt)),rotY(rot+Math.sin(elapsed*.3)*.04));
+gl.clearColor(.02,.02,.07,1);gl.clear(gl.COLOR_BUFFER_BIT);
+gl.disable(gl.BLEND);
+gl.useProgram(BG.p);bind(BG,[["aPos",bgBuf,2]]);
+gl.uniform1f(BG.u.uTime,elapsed);gl.uniform1f(BG.u.uAspect,aspect);
+gl.uniform1f(BG.u.uCore,core);gl.uniform1f(BG.u.uDim,globe);gl.uniform1f(BG.u.uAurora,.55+.45*assemble);
+gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
+gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE);
+gl.useProgram(PT.p);
+gl.uniformMatrix4fv(PT.u.uMV,false,mv);gl.uniformMatrix4fv(PT.u.uP,false,projM);
+gl.uniform1f(PT.u.uTime,elapsed);gl.uniform1f(PT.u.uScale,scaleU);
+drawSet(treeSet,assemble,1,globe,.5,.85,1);
+drawSet(ornSet,assemble,1,globe,.45,.7,1);
+drawSet(starSet,assemble,1,globe,.35+.25*ease(6,8,t),0,.4+.6*ease(6.2,8,t));
+drawSet(groundSet,assemble,1,globe,.5,0,1);
+drawSet(ribbonSet,assemble,reveal,globe,.25,1,1);
+if(snowA>.001){gl.useProgram(SN.p);bind(SN,[["aPos",snowSet.buf.pos,3],["aSize",snowSet.buf.size,1],["aSeed",snowSet.buf.seed,1]]);
+gl.uniformMatrix4fv(SN.u.uMV,false,mv);gl.uniformMatrix4fv(SN.u.uP,false,projM);
+gl.uniform1f(SN.u.uTime,elapsed);gl.uniform1f(SN.u.uScale,scaleU);gl.uniform1f(SN.u.uOpacity,snowA*globe*.8);
+gl.drawArrays(gl.POINTS,0,Math.floor(snowSet.n*drawFrac));}
+gl.useProgram(FW.p);bind(FW,[["aDir",fireSet.buf.dir,3],["aSize",fireSet.buf.size,1],["aSeed",fireSet.buf.seed,1],["aSpeed",fireSet.buf.speed,1],["aDelay",fireSet.buf.delay,1]]);
+gl.uniformMatrix4fv(FW.u.uVP,false,mul(projM,viewM));
+gl.uniform1f(FW.u.uScale,scaleU);gl.uniform1f(FW.u.uOpacity,globe);
+gl.uniform1f(FW.u.uDrag,1.75);gl.uniform1f(FW.u.uGrav,.4);gl.uniform1f(FW.u.uLife,2.4);
+for(var i=0;i<BURSTS.length;i++){var b=BURSTS[i],age=t-b.t;if(age<0||age>2.6)continue;
+gl.uniform1f(FW.u.uAge,age);gl.uniform1f(FW.u.uRot,b.rot);
+gl.uniform3f(FW.u.uOrigin,b.x,b.y,b.z);gl.uniform3f(FW.u.uV0,b.v[0],b.v[1],b.v[2]);
+gl.uniform3f(FW.u.uColor,b.c[0],b.c[1],b.c[2]);gl.uniform3f(FW.u.uColor2,b.c2[0],b.c2[1],b.c2[2]);
+gl.drawArrays(gl.POINTS,0,fireSet.n);}
+merryEl.style.opacity=(ease(9.7,11.3,t)*(1-ease(24.2,25.4,t))).toFixed(3);
+}
+requestAnimationFrame(function(now){prev=now;frame(now)});
+</script></body></html>
