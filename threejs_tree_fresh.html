@@ -131,72 +131,137 @@ scene.add(bg);
 
 /* ============ 树体几何约定：Y 向上，底 y=-1.55 宽，顶 y=1.55 尖 ============ */
 const Y_BOT=-1.55, Y_TOP=1.55, TREE_H=Y_TOP-Y_BOT;
-const profile = t => 1.28*Math.pow(1-t, .82) * (1 + .045*Math.sin(t*11+1.2)) + .008;
+const profile = t => 1.32*Math.pow(1-t,.8)+.01; /* 仅丝带/装饰贴合参考 */
 
-/* ============ 树粒子：簇生 + 体积采样，微小发光颗粒 ============ */
+/* ============ 树体：枝条决定轮廓（禁止锥面填粒子） ============
+   中心主轴 → 多层主枝（层数/枝数/长度/垂度全随机不齐）
+   → 次级枝左右分叉 → 针叶粒子沿枝簇生。
+   轮廓由枝长参差、枝间空隙、梢部毛边自然长出，无光滑锥面。 */
 const TREE_MAX = qFull ? 600000 : (qLow ? 120000 : (isMobile ? 280000 : 440000));
+/* 包络仅作枝长上限参考，不直接生成粒子 */
+const envelope = t => 1.32*Math.pow(1-t,.8)+.01;
+function bez(p0,p1,p2,p3,s,out){
+  const u=1-s,a=u*u*u,b=3*u*u*s,c=3*u*s*s,d=s*s*s;
+  out[0]=a*p0[0]+b*p1[0]+c*p2[0]+d*p3[0];
+  out[1]=a*p0[1]+b*p1[1]+c*p2[1]+d*p3[1];
+  out[2]=a*p0[2]+b*p1[2]+c*p2[2]+d*p3[2];
+  return out;
+}
+function makeBranches(){
+  const branches=[];   /* {p0,p1,p2,p3,len,tier,main} */
+  const TIERS=30;
+  let golden=0;
+  for(let ti=0;ti<TIERS;ti++){
+    const tBase=ti/(TIERS-1);
+    const t=clamp(.015+Math.pow(tBase,.92)*.955+(rnd()-.5)*.022,0,.985);
+    const y0=Y_BOT+t*TREE_H;
+    const nBranch=5+((rnd()*5)|0);                    /* 每层5-9枝，不齐 */
+    golden+=2.39996*(.7+rnd()*.6);
+    for(let bi=0;bi<nBranch;bi++){
+      if(rnd()<.12) continue;                          /* 随机缺枝 → 空隙 */
+      const ang=golden+bi*TAU/nBranch+(rnd()-.5)*.55;
+      const dx=Math.cos(ang),dz=Math.sin(ang);
+      const len=envelope(t)*(.55+rnd()*.5);            /* 枝长参差 .55~1.05 倍 */
+      const droop=(.10+rnd()*.30)*(1-t*.55);           /* 垂度随机，下层更垂 */
+      const lift=(rnd()-.35)*.10;
+      const p0=[dx*.03,y0,dz*.03];
+      const p1=[dx*len*.38,y0+len*.10+lift,dz*len*.38];
+      const p2=[dx*len*.74,y0-len*droop*.55,dz*len*.74];
+      const p3=[dx*len,y0-len*droop+len*.07,dz*len];   /* 梢部微上扬 */
+      branches.push({p0,p1,p2,p3,len,t,main:true,ang});
+      /* 次级枝：沿主枝左右交替分叉 */
+      const nSub=4+((rnd()*4)|0);
+      for(let si=0;si<nSub;si++){
+        const s=.22+.72*(si+ .3+rnd()*.7)/nSub;
+        const base=bez(p0,p1,p2,p3,s,[0,0,0]);
+        const side=(si%2?1:-1)*(0.45+rnd()*.55);
+        const sa=ang+side, sdx=Math.cos(sa),sdz=Math.sin(sa);
+        const slen=len*(.42-.30*s)*(.7+rnd()*.6);
+        if(slen<.03) continue;
+        const sdroop=droop*(.7+rnd()*.7);
+        branches.push({
+          p0:base.slice(),
+          p1:[base[0]+sdx*slen*.4, base[1]+slen*.06, base[2]+sdz*slen*.4],
+          p2:[base[0]+sdx*slen*.75, base[1]-slen*sdroop*.5, base[2]+sdz*slen*.75],
+          p3:[base[0]+sdx*slen, base[1]-slen*sdroop+slen*.06, base[2]+sdz*slen],
+          len:slen,t,main:false,ang:sa});
+      }
+    }
+  }
+  /* 树尖：几条短枝向上收束成参差尖端，非光滑锥尖 */
+  for(let i=0;i<14;i++){
+    const ang=rnd()*TAU,dx=Math.cos(ang),dz=Math.sin(ang);
+    const y0=Y_TOP-.34+rnd()*.16, len=.05+rnd()*.13;
+    branches.push({p0:[0,y0,0],p1:[dx*len*.4,y0+.09,dz*len*.4],
+      p2:[dx*len*.8,y0+.16,dz*len*.8],p3:[dx*len,y0+.20+rnd()*.1,dz*len],
+      len:.3,t:.97,main:false,ang});
+  }
+  return branches;
+}
+const BRANCHES=makeBranches();
+/* 按枝长加权抽枝（累积表） */
+const branchCum=[]; let branchTotal=0;
+for(const b of BRANCHES){ branchTotal+=b.len*(b.main?1.25:1); branchCum.push(branchTotal); }
+function pickBranch(){
+  const r=rnd()*branchTotal; let lo=0,hi=branchCum.length-1;
+  while(lo<hi){ const mid=(lo+hi)>>1; if(branchCum[mid]<r) lo=mid+1; else hi=mid; }
+  return BRANCHES[lo];
+}
 function buildTree(n){
   const pos=new Float32Array(n*3), start=new Float32Array(n*3),
         col=new Float32Array(n*3), size=new Float32Array(n), seed=new Float32Array(n);
-  /* 簇中心：黄金角连续推进，密度按周长加权（底部多、顶部少） */
-  const NC=1600, clusters=[];
-  for(let i=0;i<NC;i++){
-    let t; do{ t=rnd(); }while(rnd() > profile(t)/1.3);
-    const ang=i*2.39996+(rnd()-.5)*1.2;
-    const rr=profile(t)*(.32+.68*Math.pow(rnd(),.42));
-    clusters.push({t,ang,x:Math.cos(ang)*rr,y:Y_BOT+t*TREE_H,z:Math.sin(ang)*rr,
-                   sig:Math.min(.028+.085*(1-t), profile(t)*.55+.012)});
-  }
-  let placed=0, guard=0;
-  while(placed<n && guard<n*5){
-    guard++;
-    let x,y,z,t,radial;
-    if(rnd()<.62){                       /* 簇生：切向拉长 + 下垂，枝叶暗示 */
-      const c=clusters[(rnd()*NC)|0]; t=c.t;
-      const tx=-Math.sin(c.ang), tz=Math.cos(c.ang);
-      const along=gauss()*c.sig*2.0, out=gauss()*c.sig, down=Math.abs(gauss())*c.sig*.85;
-      x=c.x+tx*along+Math.cos(c.ang)*out;
-      z=c.z+tz*along+Math.sin(c.ang)*out;
-      y=c.y-down+gauss()*c.sig*.5;
-      radial=Math.hypot(x,z)/Math.max(profile(t),.015);
-      if(radial>1.0) continue;              /* 边缘锐利，底部不外溢 */
-    }else{                               /* 体积采样：斜螺旋密度场 + 噪声空隙 */
-      t=1-Math.sqrt(rnd());
-      const ang=rnd()*TAU, rr=profile(t)*Math.pow(rnd(),.36);
-      const field=.55+.45*Math.sin(ang*6-t*34+Math.sin(t*14+ang*2)*2.4);
-      const field2=.62+.38*Math.sin(ang*13+t*52+Math.sin(ang*3-t*10)*3);
-      if(rnd()>field*field2+.16) continue;
-      x=Math.cos(ang)*rr; z=Math.sin(ang)*rr; y=Y_BOT+t*TREE_H+(rnd()-.5)*.04;
-      radial=rr/Math.max(profile(t),.015);
-    }
-    y=clamp(y,Y_BOT,Y_TOP);
-    if(t>.93){ const k=.55; x*=k; z*=k; }        /* 尖端收束 */
+  const bp=[0,0,0];
+  const bins=Array.from({length:12},()=>({n:0,maxR:0,sumR:0}));
+  for(let placed=0;placed<n;placed++){
+    const b=pickBranch();
+    /* 沿枝分布：中段密、梢部仍有毛边，根部稀 */
+    const s=Math.pow(rnd(),.78);
+    bez(b.p0,b.p1,b.p2,b.p3,s,bp);
+    /* 针叶簇偏移：垂直枝向散布，近梢收窄，下垂挂 */
+    const spread=(.018+.075*Math.sin(Math.PI*Math.min(s*1.12,1)))*(0.55+0.45*(1-b.t));
+    const tx=-Math.sin(b.ang),tz=Math.cos(b.ang);
+    const along=gauss()*spread*1.7, out=gauss()*spread*.8;
+    const hang=Math.abs(gauss())*spread*1.15;          /* 针叶下垂 */
+    let x=bp[0]+tx*along+Math.cos(b.ang)*out;
+    let z=bp[2]+tz*along+Math.sin(b.ang)*out;
+    let y=bp[1]-hang+gauss()*spread*.45;
+    y=clamp(y,Y_BOT-.06,Y_TOP+.05);
     const i3=placed*3;
     pos[i3]=x; pos[i3+1]=y; pos[i3+2]=z;
-    /* 颜色绑结构：内玫瑰金暗 → 暖金 → 香槟金 → 外/梢暖白，2% 红闪 */
+    const rr=Math.hypot(x,z), radial=rr/Math.max(envelope(b.t),.02);
+    const bin=clamp(((y-Y_BOT)/TREE_H*12)|0,0,11);
+    bins[bin].n++; bins[bin].sumR+=rr; if(rr>bins[bin].maxR)bins[bin].maxR=rr;
+    /* 颜色：近干/枝根暗玫瑰金 → 枝中暖金 → 梢部香槟/暖白 */
     const roll=rnd(); let cr,cg,cb,v;
+    const tip=s;                                        /* 沿枝位置决定明暗 */
     if(roll<.015){ v=.2+.22*rnd(); cr=1;cg=.22;cb=.14; }
-    else if(radial<.42){ v=.10+.15*rnd(); cr=1;cg=.58;cb=.3; }
-    else if(radial<.76){ v=.16+.24*rnd(); cr=1;cg=.71;cb=.33; }
-    else if(roll>.9){ v=.26+.34*rnd(); cr=1;cg=.92;cb=.72; }
+    else if(tip<.3){ v=.07+.11*rnd(); cr=1;cg=.55;cb=.3; }
+    else if(tip<.68){ v=.14+.22*rnd(); cr=1;cg=.71;cb=.33; }
+    else if(roll>.88){ v=.28+.36*rnd(); cr=1;cg=.92;cb=.72; }
     else{ v=.2+.3*rnd(); cr=1;cg=.8;cb=.42; }
-    if(t<.18) v*=1.15;                            /* 底部提亮，不发暗 */
+    if(b.t<.18) v*=1.12;
     col[i3]=cr*v; col[i3+1]=cg*v; col[i3+2]=cb*v;
     size[placed]= rnd()<.05 ? 2.2+1.8*rnd() : .9+1.5*Math.pow(rnd(),1.5);
     seed[placed]=rnd();
-    /* 开场起点：三条彩色光轨旋臂 */
     const arm=(rnd()*3)|0, rr2=.08+1.55*Math.pow(rnd(),.9);
     const th=arm*TAU/3+rr2*3.6+(rnd()-.5)*.8;
     start[i3]=Math.cos(th)*rr2; start[i3+1]=Math.sin(th)*rr2*.95; start[i3+2]=(rnd()-.5)*.18;
-    placed++;
   }
+  /* 轮廓不规则统计：各高度最大半径应参差而非光滑单调 */
+  const maxRs=bins.map(b=>+b.maxR.toFixed(3));
+  const diffs=maxRs.slice(1).map((v,i)=>Math.abs(v-maxRs[i]));
+  window.__treeStats={branches:BRANCHES.length,
+    mainBranches:BRANCHES.filter(b=>b.main).length,
+    bins:bins.map(b=>({n:b.n,maxR:+b.maxR.toFixed(3),avgR:+(b.sumR/Math.max(b.n,1)).toFixed(3)})),
+    maxRadiusJitter:+(diffs.reduce((a,c)=>a+c,0)/diffs.length).toFixed(3)};
+  console.table(window.__treeStats.bins);
   const g=new THREE.BufferGeometry();
   g.setAttribute('position',new THREE.BufferAttribute(pos,3));
   g.setAttribute('aStart',new THREE.BufferAttribute(start,3));
   g.setAttribute('aColor',new THREE.BufferAttribute(col,3));
   g.setAttribute('aSize',new THREE.BufferAttribute(size,1));
   g.setAttribute('aSeed',new THREE.BufferAttribute(seed,1));
-  return {geo:g,count:placed};
+  return {geo:g,count:n};
 }
 
 const particleVert=`
