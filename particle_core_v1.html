@@ -28,7 +28,7 @@
     <button id="btnPause">暂停</button>
   </div>
   <div class="row"><label>密度 <input id="density" type="range" min="30000" max="300000" step="10000" value="160000"></label><span id="densityVal">16万</span></div>
-  <div class="row"><label>画质 <select id="quality"><option value="low">低</option><option value="mid" selected>中</option><option value="high">高</option></select></label><span>拖动 / 触控旋转</span></div>
+  <div class="row"><label>画质 <select id="quality"><option value="low">低</option><option value="mid" selected>中</option><option value="high">高</option></select></label><span>拖动旋转 · 滚轮/双指缩放</span></div>
 </div>
 
 <script type="module">
@@ -71,7 +71,7 @@ const fbm=(x,y,z)=> vnoise(x,y,z)*0.55 + vnoise(x*2.3+5.2,y*2.3,z*2.3)*0.3 + vno
 /* ---------- 树形包络（仅作枝长上限，不直接撒粒子） ---------- */
 const Y_BOT=-1.55, Y_TOP=1.55, H=Y_TOP-Y_BOT;
 function envelope(t){ // t:0底→1顶，半径带自然弯曲而非直线锥面
-  return 1.28*Math.pow(1-t,1.18)*(0.92+0.16*Math.sin(t*5.1+0.6)) + 0.005;
+  return 1.44*Math.pow(1-t,1.18)*(0.92+0.16*Math.sin(t*5.1+0.6)) + 0.005;
 }
 
 /* ============================================================
@@ -97,8 +97,8 @@ function generateParticles(max){
   // 颜色：内暗（深琥珀/暗玫瑰金）→ 中暖金 → 梢香槟/暖白，少量红闪
   function colorAt(depth, tip, out){
     const d=THREE.MathUtils.clamp(depth,0,1), tp=THREE.MathUtils.clamp(tip,0,1);
-    let r=0.42+0.50*d+0.16*tp, g=0.20+0.40*d+0.16*tp, b=0.025+0.07*d+0.16*tp;
-    const v=rand(0.75,1.02); out[0]=r*v;out[1]=g*v;out[2]=b*v;
+    let r=0.58+0.62*d+0.28*tp, g=0.34+0.52*d+0.30*tp, b=0.05+0.13*d+0.34*tp;
+    const v=rand(0.85,1.12); out[0]=r*v;out[1]=g*v;out[2]=b*v;
   }
   const C=[0,0,0];
 
@@ -169,10 +169,10 @@ function generateParticles(max){
       const radial=Math.hypot(px,pz), env=envelope(THREE.MathUtils.clamp((py-Y_BOT)/H,0,1));
       const depth=THREE.MathUtils.clamp(radial/(env+1e-4),0,1);
       colorAt(depth,u,C);
-      const highlight=rng()<0.05;
+      const highlight=rng()<0.09;
       push(px,py,pz,C[0],C[1],C[2],
         highlight?rand(1.5,2.2):rand(0.65,1.35),
-        highlight?rand(0.85,1.1):rand(0.38,0.72));
+        highlight?rand(1.25,1.65):rand(0.62,1.02));
     }
   }
 
@@ -187,7 +187,7 @@ function generateParticles(max){
     if(fbm(x*2.2+7,y*2.2,z*2.2)<0.08 && rng()<0.88) continue; // 内部空腔
     const depth=rr/(env+1e-4);
     colorAt(depth*0.55,0,C);
-    push(x,y,z,C[0]*0.75,C[1]*0.75,C[2]*0.75,rand(0.7,1.4),rand(0.25,0.5));
+    push(x,y,z,C[0]*0.82,C[1]*0.82,C[2]*0.82,rand(0.7,1.4),rand(0.42,0.72));
   }
 
   /* ---- 轮廓梢部粒子（剩余，边缘参差清晰） ---- */
@@ -197,7 +197,7 @@ function generateParticles(max){
     const tip=br.pts[br.pts.length-1];
     const x=tip.x+gauss()*0.05, y=tip.y+gauss()*0.05, z=tip.z+gauss()*0.05;
     colorAt(1,1,C);
-    push(x,y,z,C[0],C[1],C[2],rand(0.6,1.2),rand(0.55,0.9));
+    push(x,y,z,C[0],C[1],C[2],rand(0.6,1.25),rand(0.85,1.3));
   }
   return {pos,col,misc,count:n};
 }
@@ -207,7 +207,7 @@ const renderer=new THREE.WebGLRenderer({antialias:true,powerPreference:'high-per
 renderer.setPixelRatio(Math.min(devicePixelRatio,2));
 renderer.setSize(innerWidth,innerHeight);
 renderer.toneMapping=THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure=0.92;
+renderer.toneMappingExposure=1.38;
 renderer.outputColorSpace=THREE.SRGBColorSpace;
 document.getElementById('app').appendChild(renderer.domElement);
 
@@ -240,7 +240,7 @@ const mat=new THREE.ShaderMaterial({
   vertexShader:`
     attribute vec3 aPos; attribute vec3 aCol; attribute vec4 aMisc;
     uniform float uTime; uniform float uScale;
-    varying vec3 vCol; varying vec2 vUv; varying float vBright; varying float vFade;
+    varying vec3 vCol; varying vec2 vUv; varying float vBright; varying float vFade; varying float vShade;
     void main(){
       vUv=uv; vCol=aCol;
       float size=aMisc.x, phase=aMisc.y, speed=aMisc.z;
@@ -257,6 +257,7 @@ const mat=new THREE.ShaderMaterial({
       vBright*=0.82+0.28*sin(t*2.1+phase*3.0)*sin(t*0.9+phase);
       vec4 mv=modelViewMatrix*vec4(p,1.0);
       float dist=-mv.z;
+      vShade=clamp(1.62-(dist-5.2)*0.52,0.40,1.25); // 前亮后暗，厚度层次
       vFade=smoothstep(14.0,7.0,dist);
       float px=size*0.42*(6.0/max(dist,0.1))*(uScale/450.0);
       px=clamp(px,0.30,2.4);
@@ -264,21 +265,21 @@ const mat=new THREE.ShaderMaterial({
       gl_Position=projectionMatrix*mv;
     }`,
   fragmentShader:`
-    varying vec3 vCol; varying vec2 vUv; varying float vBright; varying float vFade;
+    varying vec3 vCol; varying vec2 vUv; varying float vBright; varying float vFade; varying float vShade;
     void main(){
       vec2 c=vUv-0.5; float d=length(c)*2.0;
       float core=exp(-d*d*16.0);             // 锐利小核
-      float halo=exp(-d*d*7.0)*0.10;         // 极弱辉光
+      float halo=exp(-d*d*6.0)*0.24;         // 极弱辉光
       float a=(core+halo)*vFade;
       if(a<0.003) discard;
-      vec3 col=vCol*vBright*(0.55+0.55*core);
-      gl_FragColor=vec4(col,a*0.85);
+      vec3 col=vCol*vBright*vShade*(0.72+0.75*core);
+      gl_FragColor=vec4(col,a*0.95);
     }`
 });
 const tree=new THREE.Mesh(geo,mat);
 tree.frustumCulled=false;
 const group=new THREE.Group();
-group.add(tree); scene.add(group);
+group.add(tree); group.position.y=0.28; scene.add(group);
 
 /* ---------- 交互：拖动/触控旋转 ---------- */
 let rotY=0, rotX=0.06, velY=0, dragging=false, lastX=0,lastY=0, paused=false, zoom=1;
@@ -286,11 +287,12 @@ const pointers=new Map(); let pinchDist=0;
 const el=renderer.domElement;
 el.addEventListener('pointerdown',e=>{pointers.set(e.pointerId,[e.clientX,e.clientY]);dragging=true;lastX=e.clientX;lastY=e.clientY;el.setPointerCapture(e.pointerId);
   if(pointers.size===2){const v=[...pointers.values()];pinchDist=Math.hypot(v[0][0]-v[1][0],v[0][1]-v[1][1]);}});
-el.addEventListener('wheel',e=>{e.preventDefault();zoom=THREE.MathUtils.clamp(zoom*(e.deltaY<0?0.9:1.11),0.32,1.6);onResize();},{passive:false});
+function applyZoom(){const fitH=5.9,fitW=4.0;const t=Math.tan(THREE.MathUtils.degToRad(camera.fov/2));camera.position.z=Math.max(fitH/(2*t),fitW/(2*t*camera.aspect),4.6)*zoom;camera.updateProjectionMatrix();}
+addEventListener('wheel',e=>{e.preventDefault();zoom=THREE.MathUtils.clamp(zoom*Math.exp(e.deltaY*0.0012),0.30,1.8);applyZoom();},{passive:false});
 el.addEventListener('pointermove',e=>{
   if(pointers.has(e.pointerId))pointers.set(e.pointerId,[e.clientX,e.clientY]);
   if(pointers.size===2){const v=[...pointers.values()];const d=Math.hypot(v[0][0]-v[1][0],v[0][1]-v[1][1]);
-    if(pinchDist>0){zoom=THREE.MathUtils.clamp(zoom*pinchDist/Math.max(d,1),0.32,1.6);onResize();} pinchDist=d; return;}
+    if(pinchDist>0){zoom=THREE.MathUtils.clamp(zoom*pinchDist/Math.max(d,1),0.30,1.8);applyZoom();} pinchDist=d; return;}
   if(!dragging)return;
   const dx=e.clientX-lastX, dy=e.clientY-lastY; lastX=e.clientX;lastY=e.clientY;
   rotY+=dx*0.008; velY=dx*0.008;
@@ -327,7 +329,7 @@ applyDensity(targetCount);
 function onResize(){
   camera.aspect=innerWidth/innerHeight;
   // 竖屏保证树完整入画
-  const fitH=5.4, fitW=4.4;
+  const fitH=5.9, fitW=4.0;
   const distH=fitH/(2*Math.tan(THREE.MathUtils.degToRad(camera.fov/2)));
   const distW=fitW/(2*Math.tan(THREE.MathUtils.degToRad(camera.fov/2))*camera.aspect);
   camera.position.z=Math.max(distH,distW,4.6)*zoom;
@@ -358,7 +360,8 @@ window.__seek=t=>{simTime=t};
 window.__freeze=()=>{paused=true;btnPause.textContent='继续'};
 window.__play=()=>{paused=false;btnPause.textContent='暂停'};
 window.__setView=(y,x)=>setView(y,x);
-window.__info=()=>({seed:SEED,particles:targetCount,generated:data.count,
+window.__zoom=()=>({zoom,cameraZ:camera.position.z});
+window.__info=()=>({seed:SEED,particles:targetCount,generated:data.count,zoom,cameraZ:camera.position.z,
   renderer:renderer.getContext().getParameter(renderer.getContext().VERSION),
   bloom:window.__bloom});
 </script>
