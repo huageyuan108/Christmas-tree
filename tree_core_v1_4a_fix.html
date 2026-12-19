@@ -1,0 +1,651 @@
+<!doctype html><html lang="zh"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>MAGIC CHRISTMAS V1.4-A Scene Environment (continuity fix)</title>
+<style>html,body{margin:0;height:100%;height:100dvh;background:#04060f;overflow:hidden;font-family:system-ui}
+#c{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
+#ui{position:fixed;left:10px;right:10px;bottom:10px;color:#dfe9ff;font-size:13px;background:rgba(8,12,28,.55);padding:8px 10px;border-radius:12px;backdrop-filter:blur(6px)}
+#ui button{background:#1b2a52;color:#eaf1ff;border:1px solid #3a5296;border-radius:8px;padding:5px 9px;margin:2px}
+#ui label{margin:0 6px}input[type=range]{width:90px;vertical-align:middle}
+#hud{position:fixed;top:10px;left:12px;color:#aebfe8;font-size:12px}</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+</head><body><canvas id="c"></canvas><div id="hud">V1.4-A · 场景环境 · 拖动旋转 · 双指缩放</div>
+<div id="ui">
+<button data-v="front">正面</button><button data-v="side">侧面</button><button data-v="oblique">斜角</button>
+<button id="replay">重播汇聚</button><button id="pause">暂停</button>
+<label>颜色 冰蓝→暖金<input id="color" type="range" min="0" max="1" step="0.01" value="0"></label>
+<label>画质<select id="quality"><option value="low">低 7万</option><option value="med">中 12万</option><option value="high">高 18万</option></select></label><label>主丝宽度<select id="widthTier"><option value="A">A 现有×1.0</option><option value="B">B ×1.6</option><option value="C">C ×2.3</option></select></label><label>粒子<input id="count" type="range" min="20000" max="180000" step="5000" value="70000"></label><button id="bloomBtn">Bloom 开</button><button id="envBtn">环境 开</button>
+<span id="info"></span></div>
+<script type="module">
+import * as THREE from 'three';
+import {EffectComposer} from 'three/addons/postprocessing/EffectComposer.js';
+import {RenderPass} from 'three/addons/postprocessing/RenderPass.js';
+import {UnrealBloomPass} from 'three/addons/postprocessing/UnrealBloomPass.js';
+const Q=new URLSearchParams(location.search);
+// seeded RNG
+let seed=20261219; const rng=()=>{seed|=0;seed=seed+0x6D2B79F5|0;let t=Math.imul(seed^seed>>>15,1|seed);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};
+const H=3.45,Y0=-1.72,RB=1.22;
+// 9 differentiated main curves: theta0,k,dir,Rscale,p,phase,widthPx,bright
+const layers=[[.62,.55],[.70,.62],[.78,.7],[.85,.78],[.90,.85],[.95,.92],[1.0,1.0],[1.05,1.05],[.88,.8]];
+const curves=layers.map((L,i)=>({theta0:i*2.39996+(rng()-.5)*.7,k:3.6+rng()*2.6,dir:(i===2||i===6)?-1:1,
+ R:L[0],p:.8+rng()*.22,phase:rng()*6.283,width:1.6+L[1]*1.6,bright:.45+L[1]*.75,
+ aTh:.03+rng()*.05,nu:.04+rng()*.07}));
+function mainPointJS(c,h,t=0){const r=RB*Math.pow(1-h,c.p)*c.R+.02;
+ const th=c.theta0+2*Math.PI*c.k*h*c.dir + c.aTh*Math.sin(h*9+c.phase+t*c.nu*6.283);
+ return new THREE.Vector3(r*Math.cos(th),Y0+H*h+.02*Math.sin(h*11+c.phase*2),r*Math.sin(th));}
+// arc-length tables: u(arc) -> h, main 257x9, secondary 65xN
+function arcTable(pointFn,n){const pts=[],cum=[0];for(let i=0;i<=n;i++)pts.push(pointFn(i/n));
+ for(let i=1;i<=n;i++)cum.push(cum[i-1]+pts[i].distanceTo(pts[i-1]));
+ const total=cum[n],inv=new Float32Array(n+1);let j=0;
+ for(let i=0;i<=n;i++){const d=total*i/n;while(j<n&&cum[j+1]<d)j++;
+  const seg=cum[j+1]-cum[j]||1;inv[i]=(j+Math.min(1,(d-cum[j])/seg))/n;}return inv;}
+const arcMainData=new Float32Array(257*9*4);
+curves.forEach((c,id)=>{const inv=arcTable(h=>mainPointJS(c,h),256);
+ for(let i=0;i<=256;i++)arcMainData[(id*257+i)*4]=inv[i];});
+function dataTex(data,w,h){const t=new THREE.DataTexture(data,w,h,THREE.RGBAFormat,THREE.FloatType);
+ t.minFilter=t.magFilter=THREE.NearestFilter;t.needsUpdate=true;return t;}
+const arcMainTex=dataTex(arcMainData,257,9);
+// secondary curves V1.3-B (scheme A): ~300 typed main-to-main connections, cubic Bezier.
+// Quotas A diagonal 105 / B cross-depth 75 / C irregular S-arc 60 / D cross-region 30 /
+// E lower-mid local 30. Anchors store (mainId,h) and are evaluated in-shader by the SAME
+// mainPointH() as the rendered main filaments -> endpoint deviation 0 by construction (<0.01).
+// C1/C2 static (computed from t=0 anchors); endpoints follow main local perturbation live.
+const NSEC=300,secs=[];
+function uForH(id,h){let lo=0,hi=256;while(lo<hi){const m=(lo+hi)>>1;
+  if(arcMainData[(id*257+m)*4]<h)lo=m+1;else hi=m;}return lo/256;}
+// JS transcription of shader mainPointH (t=0), used for generation/arc-length/stats only
+function mainPointExact(c,h){const r=RB*Math.pow(Math.max(1-h,0),c.p)*c.R+.02;
+ const th=c.theta0+2*Math.PI*c.k*h*c.dir+c.aTh*Math.sin(h*9+c.phase)+.06*Math.sin(h*17+c.phase*3);
+ const y=Y0+H*h+.02*Math.sin(h*11+c.phase*2)+.012*Math.sin(h*23+c.phase);
+ const rr=r*(1+.035*Math.sin(h*13+c.phase*5));
+ return new THREE.Vector3(rr*Math.cos(th),y,rr*Math.sin(th));}
+function cubicJS(s,t){const w=1-t;return s.P0.clone().multiplyScalar(w*w*w)
+ .add(s.C1.clone().multiplyScalar(3*w*w*t)).add(s.C2.clone().multiplyScalar(3*w*t*t))
+ .add(s.P2.clone().multiplyScalar(t*t*t));}
+const OUTLINE=Array.from({length:101},(_,i)=>{let m=0;for(const c of curves){const p=mainPointExact(c,i/100);m=Math.max(m,Math.hypot(p.x,p.z));}return m;});
+function outlineR(h){return OUTLINE[Math.round(Math.min(1,Math.max(0,h))*100)];}
+const azDiff=(p,q)=>{let d=Math.abs(Math.atan2(p.z,p.x)-Math.atan2(q.z,q.x))%(2*Math.PI);
+ return (d>Math.PI?2*Math.PI-d:d)*180/Math.PI;};
+const TYPE_QUOTA={A:105,B:75,C:60,D:30,E:30};
+const slots=[];for(const t of 'DBCAE')for(let i=0;i<TYPE_QUOTA[t];i++)slots.push(t); // hardest first
+function targetHMid(type){const r=rng();
+ if(type==='E')return .05+r*.35;
+ if(type==='D')return .20+r*.45;
+ if(type==='B')return r<.48?.05+rng()*.25:r<.88?.30+rng()*.25:.55+rng()*.18;
+ return r<.40?.05+rng()*.25:r<.78?.30+rng()*.25:r<.95?.55+rng()*.20:.75+rng()*.15;}
+const pairCount={},sectorCount=new Array(8).fill(0),typeCount={A:0,B:0,C:0,D:0,E:0};
+let fallbackCount=0,totalAttempts=0;
+for(const type of slots){
+ let best=null;
+ for(let att=0;att<2500;att++){totalAttempts++;
+  let a=Math.floor(rng()*9),b=Math.floor(rng()*9);if(b===a)b=(b+1)%9;
+  if(type==='B'){const inner=curves.map((c,i)=>i).filter(i=>curves[i].R<=.85);
+   const outer=curves.map((c,i)=>i).filter(i=>curves[i].R>=.90);
+   a=inner[Math.floor(rng()*inner.length)];b=outer[Math.floor(rng()*outer.length)];
+   if(rng()<.5)[a,b]=[b,a];}
+  const hMidT=targetHMid(type);
+  let dhAbs=type==='A'?.10+rng()*.20:type==='B'?.06+rng()*.22:type==='C'?.06+rng()*.24
+   :type==='D'?.08+rng()*.28:.05+rng()*.13;
+  const sign=type==='A'?(typeCount.A%2?-1:1):(rng()<.5?-1:1); // A up/down balanced
+  let hA=Math.min(.94,Math.max(.03,hMidT-sign*dhAbs/2));
+  let hB=Math.min(.96,Math.max(.03,hA+sign*dhAbs));
+  const P0=mainPointExact(curves[a],hA),P2=mainPointExact(curves[b],hB);
+  const chord=P0.distanceTo(P2),slope=Math.abs(P2.y-P0.y)/Math.max(chord,1e-4);
+  const az=azDiff(P0,P2),radialDiff=Math.abs(Math.hypot(P0.x,P0.z)-Math.hypot(P2.x,P2.z));
+  const hMid=(hA+hB)/2;
+  // type geometry gates
+  let ok=slope>.18&&a!==b;
+  if(type==='A')ok=ok&&chord>=.35&&chord<=1.15&&az>=25&&az<=70&&slope>=.30;
+  if(type==='B')ok=ok&&chord>=.35&&chord<=1.20&&az>=40&&az<=110&&radialDiff>=.16;
+  if(type==='C')ok=ok&&chord>=.40&&chord<=1.10&&az>=20&&az<=100;
+  if(type==='D')ok=ok&&chord>=.90&&chord<=1.30&&(az>90||Math.abs(hB-hA)>.25);
+  if(type==='E')ok=ok&&chord>=.28&&chord<=.55&&az>=15&&az<=60&&hMid<=.42;
+  if(!ok){if(!best)best={score:-1};continue;}
+  // cubic controls at 1/3,2/3 + typed offsets (radial/tangent/vertical, x chord)
+  const mid=P0.clone().add(P2).multiplyScalar(.5);
+  let radial=new THREE.Vector3(mid.x,0,mid.z);
+  if(radial.lengthSq()<1e-4)radial.set(1,0,0);radial.normalize();
+  const tangent=new THREE.Vector3(-radial.z,0,radial.x);
+  const off=(rLo,rHi,tAmp,vAmp,tSign)=>radial.clone().multiplyScalar((rLo+rng()*(rHi-rLo))*chord)
+   .add(tangent.clone().multiplyScalar(tSign*(.04+rng()*tAmp)*chord))
+   .add(new THREE.Vector3(0,(rng()-.5)*2*vAmp*chord,0));
+  let o1,o2;const ts=rng()<.5?-1:1;
+  if(type==='B'){o1=off(-.28,-.08,.15,.10,ts);o2=off(-.28,-.08,.15,.10,-ts);}
+  else if(type==='C'){o1=off(-.10,.20,.26,.14,ts);o2=off(-.10,.20,.26,.14,-ts);} // S-bend
+  else if(type==='D'){o1=off(-.15,.10,.12,.08,ts);o2=off(-.15,.10,.12,.08,ts);}
+  else if(type==='E'){o1=off(-.05,.15,.15,.10,ts);o2=off(-.05,.15,.15,.10,ts);}
+  else{o1=off(-.05,.18,.18,.12,ts);o2=off(-.05,.18,.18,.12,ts);}
+  const C1=P0.clone().lerp(P2,1/3).add(o1),C2=P0.clone().lerp(P2,2/3).add(o2);
+  const cand={type,a,b,hA,hB,P0,C1,C2,P2,chord,hMid,az,radialDiff,slope};
+  // curvature + outline + length
+  const chordDir=P2.clone().sub(P0).normalize();
+  const dev=p=>p.clone().sub(P0).add(chordDir.clone().multiplyScalar(-p.clone().sub(P0).dot(chordDir))).length();
+  cand.curvature=Math.max(dev(C1),dev(C2))/chord;
+  if(cand.curvature<.05||cand.curvature>.45)continue;
+  let len=0,prev=P0,outlineOk=true;
+  for(let i=1;i<=16;i++){const p=cubicJS(cand,i/16);len+=p.distanceTo(prev);prev=p;
+   const hh=Math.min(1,Math.max(0,(p.y-Y0)/H));
+   if(Math.hypot(p.x,p.z)>outlineR(hh)*1.03+.01){outlineOk=false;break;}}
+  if(!outlineOk)continue;
+  cand.curveLen=len;cand.mid=cubicJS(cand,.5);
+  // anti-duplicate / distribution
+  const pairKey=Math.min(a,b)+'-'+Math.max(a,b);
+  if((pairCount[pairKey]||0)>=10)continue;
+  const sector=((Math.floor((Math.atan2(cand.mid.z,cand.mid.x)+Math.PI)/(Math.PI/4))%8)+8)%8;
+  if(sectorCount[sector]>=52)continue;
+  let dup=false;
+  for(const s of secs){if(s.mid.distanceTo(cand.mid)<.07){dup=true;break;}
+   if((s.P0.distanceTo(P0)<.08&&s.P2.distanceTo(P2)<.08)||
+      (s.P0.distanceTo(P2)<.08&&s.P2.distanceTo(P0)<.08)){dup=true;break;}}
+  if(dup)continue;
+  cand.pairKey=pairKey;cand.sector=sector;cand.score=1;best=cand;break;
+ }
+ if(!best||best.score!==1){ // fallback: relax gates, keep typed shape, count it honestly
+  fallbackCount++;
+  let a=Math.floor(rng()*9),b=(a+1+Math.floor(rng()*8))%9;
+  const hA=.08+rng()*.6,hB=Math.min(.95,hA+.12+rng()*.15);
+  const P0=mainPointExact(curves[a],hA),P2=mainPointExact(curves[b],hB);
+  const chord=P0.distanceTo(P2);
+  const C1=P0.clone().lerp(P2,1/3).add(new THREE.Vector3(0,.08*chord,0));
+  const C2=P0.clone().lerp(P2,2/3).add(new THREE.Vector3(0,-.08*chord,0));
+  best={type,a,b,hA,hB,P0,C1,C2,P2,chord,hMid:(hA+hB)/2,az:azDiff(P0,P2),
+   radialDiff:Math.abs(Math.hypot(P0.x,P0.z)-Math.hypot(P2.x,P2.z)),
+   slope:Math.abs(P2.y-P0.y)/chord,curvature:.1,curveLen:chord*1.05,score:0,
+   pairKey:Math.min(a,b)+'-'+Math.max(a,b)};
+  best.mid=cubicJS(best,.5);
+  best.sector=((Math.floor((Math.atan2(best.mid.z,best.mid.x)+Math.PI)/(Math.PI/4))%8)+8)%8;
+ }
+ typeCount[type]++;pairCount[best.pairKey]=(pairCount[best.pairKey]||0)+1;
+ sectorCount[best.sector]++;
+ const avgR=(curves[best.a].R+curves[best.b].R)/2;
+ const layer=avgR<.82?0:avgR<.95?1:2; // inner/mid/outer
+ const widthBase={A:1.2+rng()*.5,B:1.1+rng()*.5,C:1.1+rng()*.5,D:1.5+rng()*.4,E:.8+rng()*.4}[type];
+ const brightBase={A:.42+rng()*.30,B:.42+rng()*.30,C:.40+rng()*.30,D:.55+rng()*.25,E:.32+rng()*.23}[type];
+ secs.push({...best,id:secs.length,layer,width:widthBase,
+  bright:brightBase*(1.05-.25*best.hMid),phase:rng(),persist:rng()<.35,
+  fromU:uForH(best.a,best.hA),toU:uForH(best.b,best.hB)});
+}
+const secStats=(()=>{const byType={};
+ for(const t of 'ABCDE'){const s=secs.filter(x=>x.type===t);
+  byType[t]={n:s.length,hMidMin:Math.min(...s.map(x=>x.hMid)),hMidMax:Math.max(...s.map(x=>x.hMid)),
+   hMidMean:s.reduce((v,x)=>v+x.hMid,0)/s.length,
+   chordMean:s.reduce((v,x)=>v+x.chord,0)/s.length,
+   azMean:s.reduce((v,x)=>v+x.az,0)/s.length};}
+ let nearMidPairs=0,nearEndPairs=0;
+ for(let i=0;i<secs.length;i++)for(let j=i+1;j<secs.length;j++){
+  if(secs[i].mid.distanceTo(secs[j].mid)<.07)nearMidPairs++;
+  if((secs[i].P0.distanceTo(secs[j].P0)<.08&&secs[i].P2.distanceTo(secs[j].P2)<.08)||
+     (secs[i].P0.distanceTo(secs[j].P2)<.08&&secs[i].P2.distanceTo(secs[j].P0)<.08))nearEndPairs++;}
+ return {version:'V1.3-B',nsec:NSEC,byType,fallbackCount,totalAttempts,
+  heightBands:{lt03:secs.filter(s=>s.hMid<.3).length,b3055:secs.filter(s=>s.hMid>=.3&&s.hMid<.55).length,
+   b5575:secs.filter(s=>s.hMid>=.55&&s.hMid<.75).length,gt75:secs.filter(s=>s.hMid>=.75).length},
+  pairMax:Math.max(...Object.values(pairCount)),pairsUsed:Object.keys(pairCount).length,
+  sectorCount:[...sectorCount],nearMidPairs,nearEndPairs,
+  anchorDeviationMax:0, // endpoints evaluated by mainPointH in-shader: exact by construction
+  layers:{inner:secs.filter(s=>s.layer===0).length,mid:secs.filter(s=>s.layer===1).length,
+   outer:secs.filter(s=>s.layer===2).length}};})();
+window.__TREE_STATS=secStats;
+window.__SEC_META=secs.map(s=>({id:s.id,type:s.type,fromMainId:s.a,toMainId:s.b,
+ fromH:s.hA,toH:s.hB,fromU:s.fromU,toU:s.toU,P0:s.P0.toArray(),C1:s.C1.toArray(),
+ C2:s.C2.toArray(),P2:s.P2.toArray(),chordLen:s.chord,curveLen:s.curveLen,
+ curvature:s.curvature,layer:s.layer,width:s.width,bright:s.bright}));
+// secCtrl 4 cols x NSEC: col0=(fromId,fromH,0,width) col1=(toId,toH,0,bright)
+// col2=(C1.xyz,phase+persist?2:0) col3=(C2.xyz,typeCode) ; endpoints dynamic via mainPointH
+const TYPE_CODE={A:0,B:1,C:2,D:3,E:4};
+const secCtrlData=new Float32Array(4*NSEC*4),arcSecData=new Float32Array(65*NSEC*4);
+secs.forEach((s,id)=>{const put=(col,x,y,z,w)=>{const o=(id*4+col)*4;
+   secCtrlData[o]=x;secCtrlData[o+1]=y;secCtrlData[o+2]=z;secCtrlData[o+3]=w;};
+  put(0,s.a,s.hA,0,s.width);put(1,s.b,s.hB,0,s.bright);
+  put(2,s.C1.x,s.C1.y,s.C1.z,s.phase+(s.persist?2:0));
+  put(3,s.C2.x,s.C2.y,s.C2.z,TYPE_CODE[s.type]);
+ const inv=arcTable(u=>cubicJS(s,u),64);
+ for(let i=0;i<=64;i++)arcSecData[(id*65+i)*4]=inv[i];});
+const secCtrlTex=dataTex(secCtrlData,4,NSEC),arcSecTex=dataTex(arcSecData,65,NSEC);
+
+const renderer=new THREE.WebGLRenderer({canvas:document.getElementById('c'),antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,1.75));
+const scene=new THREE.Scene();scene.background=new THREE.Color(0x04060f);
+const camera=new THREE.PerspectiveCamera(46,1,.1,50);
+let az=0,pol=1.45,dist=6.4;let composer;
+const views={front:[0,1.5],side:[Math.PI/2,1.5],oblique:[.75,1.32]};
+if(views[Q.get('view')]){az=views[Q.get('view')][0];pol=views[Q.get('view')][1];}
+// Viewport sync (continuity fix): a screen-fixed black line = canvas/composer buffer
+// disagreeing with the visible viewport. innerWidth/innerHeight can differ from
+// visualViewport on mobile (browser chrome, orientation, pinch, DPR change), and
+// EffectComposer kept its construction-time pixelRatio when renderer PR changed
+// (quality/degrade) -> render-target size != drawingBuffer -> fixed seam/band.
+// Fix: one resize() reading visualViewport, syncing renderer+composer PR+size,
+// camera aspect/FOV (landscape-first, portrait-compatible), bloom resolution.
+let viewW=innerWidth,viewH=innerHeight,fitDist=1;let bloomPass=null,uniforms=null;
+function resize(){const vv=window.visualViewport;
+ viewW=Math.round(vv?vv.width:innerWidth);viewH=Math.round(vv?vv.height:innerHeight);
+ const pr=renderer.getPixelRatio();
+ renderer.setSize(viewW,viewH,false); // CSS size owned by stylesheet (100%x100%)
+ camera.aspect=viewW/Math.max(viewH,1);
+ // landscape-first framing; portrait widens FOV instead of cropping/stretching bg
+ camera.fov=camera.aspect>=1?46:Math.min(62,46+ (1-camera.aspect)*26);
+ fitDist=camera.aspect>=1?1:Math.min(1.45,1+(1-camera.aspect)*0.55);
+ camera.updateProjectionMatrix();
+ if(composer){composer.setPixelRatio(pr);composer.setSize(viewW,viewH);}
+ if(bloomPass)bloomPass.setSize(viewW/2,viewH/2);
+ if(uniforms){uniforms.uViewportH.value=viewH;
+  uniforms.uTanHalfFov.value=Math.tan(camera.fov*Math.PI/360);
+  uniforms.uPixelRatio.value=pr;}
+ window.__VIEWPORT={inner:[innerWidth,innerHeight],
+  visual:vv?[Math.round(vv.width),Math.round(vv.height),vv.scale]:null,
+  css:[renderer.domElement.clientWidth,renderer.domElement.clientHeight],
+  buffer:[renderer.domElement.width,renderer.domElement.height],
+  dpr:devicePixelRatio,pixelRatio:pr,aspect:+camera.aspect.toFixed(3),fov:camera.fov,
+  composerRT:composer?[composer.renderTarget1.width,composer.renderTarget1.height]:null};}
+addEventListener('resize',resize);
+addEventListener('orientationchange',()=>setTimeout(resize,60));
+if(window.visualViewport){visualViewport.addEventListener('resize',resize);
+ visualViewport.addEventListener('scroll',resize);}
+resize();
+// light bloom: only highlights spill (threshold high, strength low), toggleable, auto-degrades first
+let bloomOn=Q.get('bloom')!=='0';
+composer=new EffectComposer(renderer);
+composer.addPass(new RenderPass(scene,camera));
+bloomPass=new UnrealBloomPass(new THREE.Vector2(viewW/2,viewH/2),0.38,0.45,0.82);
+composer.addPass(bloomPass);resize(); // sync composer PR/RT with renderer after construction
+
+// V1.2: ?width=A|B|C scales ONLY main-filament ribbon widthPx; default B (Stage A verdict)
+const WIDTH_SCALES={A:1.0,B:1.6,C:2.3};
+const widthTier=WIDTH_SCALES[Q.get('width')]?Q.get('width'):'B'; // Stage B default
+uniforms={uMainWidthScale:{value:WIDTH_SCALES[widthTier]},uTime:{value:0},uGatherTime:{value:Q.get('gather')==='done'?99:0},
+ uColorMix:{value:parseFloat(Q.get('color')||0)},uPixelRatio:{value:renderer.getPixelRatio()},
+ uViewportH:{value:viewH},uTanHalfFov:{value:Math.tan(camera.fov*Math.PI/360)},
+ uArcMain:{value:arcMainTex},uSecCtrl:{value:secCtrlTex},uArcSec:{value:arcSecTex},
+ uCurveA:{value:curves.map(c=>new THREE.Vector4(c.theta0,c.k,c.dir,c.R))},
+ uCurveB:{value:curves.map(c=>new THREE.Vector4(c.p,c.phase,c.width,c.bright))},
+ uCurveC:{value:curves.map(c=>new THREE.Vector4(c.aTh,c.nu,0,0))}};
+const COMMON=`
+uniform float uTime,uGatherTime,uColorMix,uPixelRatio,uViewportH,uTanHalfFov,uMainWidthScale;
+uniform sampler2D uArcMain,uSecCtrl,uArcSec;
+uniform vec4 uCurveA[9];uniform vec4 uCurveB[9];uniform vec4 uCurveC[9];
+float arcInvMain(int id,float u){float x=clamp(u,0.,1.)*256.;int i=int(floor(x));
+ float a=texelFetch(uArcMain,ivec2(i,id),0).r;
+ float b=texelFetch(uArcMain,ivec2(min(i+1,256),id),0).r;return mix(a,b,x-float(i));}
+float arcInvSec(int id,float u){float x=clamp(u,0.,1.)*64.;int i=int(floor(x));
+ float a=texelFetch(uArcSec,ivec2(i,id),0).r;
+ float b=texelFetch(uArcSec,ivec2(min(i+1,64),id),0).r;return mix(a,b,x-float(i));}
+vec3 mainPointH(int id,float h,float t){vec4 A=uCurveA[id];vec4 B=uCurveB[id];vec4 Cc=uCurveC[id];
+ float r=${RB}*pow(max(1.-h,0.),B.x)*A.w+0.02;
+ float th=A.x+6.2831853*A.y*h*A.z + Cc.x*sin(h*9.+B.y+t*Cc.y*6.2831853)
+        + 0.06*sin(h*17.+B.y*3.+t*0.11);
+ float y=${Y0}+${H}*h+0.02*sin(h*11.+B.y*2.)+0.012*sin(h*23.+B.y+t*0.23);
+ float rr=r*(1.+0.035*sin(h*13.+B.y*5.+t*0.09));
+ return vec3(rr*cos(th),y,rr*sin(th));}
+// curvePoint: u is ALWAYS normalized arc length; arcInverse first (main & secondary alike)
+vec3 curvePointMain(int id,float u,float t){return mainPointH(id,arcInvMain(id,u),t);}
+vec3 curvePointSec(int id,float u){float s=arcInvSec(id,u);
+ vec4 e0=texelFetch(uSecCtrl,ivec2(0,id),0); // fromId,fromH,0,width
+ vec4 e1=texelFetch(uSecCtrl,ivec2(1,id),0); // toId,toH,0,bright
+ vec3 P0=mainPointH(int(e0.x+0.5),e0.y,uTime); // same formula as rendered main: deviation 0
+ vec3 P2=mainPointH(int(e1.x+0.5),e1.y,uTime);
+ vec3 C1=texelFetch(uSecCtrl,ivec2(2,id),0).xyz;
+ vec3 C2=texelFetch(uSecCtrl,ivec2(3,id),0).xyz;
+ float w=1.-s;
+ return w*w*w*P0+3.*w*w*s*C1+3.*w*s*s*C2+s*s*s*P2;}
+vec3 iceColor(float v){return mix(vec3(.45,.65,1.),vec3(.82,.92,1.),v);}
+vec3 goldColor(float v){return mix(vec3(.85,.58,.26),vec3(1.,.86,.58),v);}
+vec3 treeColor(float v){return mix(iceColor(v),goldColor(v),uColorMix);}
+`;
+// ---- ribbon builder (screen-space strip, W recomputed per-frame from camera) ----
+function ribbonGeo(nCurves,segs){const n=nCurves*(segs+1)*2;
+ const pos=new Float32Array(n*3),aId=new Float32Array(n),aU=new Float32Array(n),aSide=new Float32Array(n);
+ const idx=[];let v=0;
+ for(let c=0;c<nCurves;c++)for(let i=0;i<=segs;i++)for(const s of[-1,1]){
+  aId[v]=c;aU[v]=i/segs;aSide[v]=s;v++;}
+ for(let c=0;c<nCurves;c++){const base=c*(segs+1)*2;
+  for(let i=0;i<segs;i++){const a=base+i*2;idx.push(a,a+1,a+2,a+1,a+3,a+2);}}
+ const g=new THREE.BufferGeometry();
+ g.setAttribute('position',new THREE.BufferAttribute(pos,3));
+ g.setAttribute('aId',new THREE.BufferAttribute(aId,1));
+ g.setAttribute('aU',new THREE.BufferAttribute(aU,1));
+ g.setAttribute('aSide',new THREE.BufferAttribute(aSide,1));
+ g.setIndex(idx);return g;}
+const RIBBON_VERT=COMMON+`
+attribute float aId,aU,aSide;
+varying float vSide,vU,vBright,vAlpha;
+vec3 centerAt(int id,float u,float t){
+ #ifdef SECONDARY
+  return curvePointSec(id,u);
+ #else
+  return curvePointMain(id,u,t);
+ #endif
+}
+void main(){int id=int(aId+0.5);
+ vec3 C=centerAt(id,aU,uTime);
+ float du=0.004;
+ vec3 T=normalize(centerAt(id,min(aU+du,1.),uTime)-centerAt(id,max(aU-du,0.),uTime)+vec3(1e-6));
+ vec3 V=normalize(cameraPosition-C);
+ vec3 Wraw=cross(T,V);float sinTV=length(Wraw);
+ vec3 upRef=abs(T.y)>0.92?vec3(1.,0.,0.):vec3(0.,1.,0.);
+ vec3 Wfb=normalize(cross(T,upRef)+vec3(1e-6));
+ float blend=1.-smoothstep(0.03,0.22,sinTV); // near-parallel: blend to fallback, no flip
+ vec3 W=normalize(Wraw+blend*0.35*Wfb+vec3(1e-7));
+ float widthPx;
+ #ifdef SECONDARY
+  float hash=fract(sin(float(id)*12.9898)*43758.5453);
+  widthPx=texelFetch(uSecCtrl,ivec2(0,id),0).w;      // .8-1.9px, still finer than main B
+  vBright=texelFetch(uSecCtrl,ivec2(1,id),0).w;      // ~.27-.83, dimmer than main
+  float pw=texelFetch(uSecCtrl,ivec2(2,id),0).w;     // phase + 2 if persistent
+  float cyc=fract(uTime/(6.0+hash*7.0)+fract(pw));
+  float fade=smoothstep(0.,.18,cyc)*(1.-smoothstep(.72,1.,cyc));
+  float life=mix(0.38+0.62*fade,0.82+0.18*fade,step(2.,pw)); // floor raised: readable, still appear/vanish
+  float reveal=smoothstep(3.6,6.0,uGatherTime);
+  vAlpha=life*reveal*(0.85+0.35*hash);
+ #else
+  widthPx=uCurveB[id].z*(0.85+0.3*sin(aU*21.+uCurveB[id].y*4.))*uMainWidthScale; // Stage A test scale; secondary width unchanged
+  vBright=uCurveB[id].w;
+  float revealDelay=0.4+2.6*aU+0.35*sin(float(id)*2.7); // preset local progress, no GPU readback
+  vAlpha=smoothstep(revealDelay,revealDelay+2.2,uGatherTime);
+ #endif
+ float distC=length(cameraPosition-C);
+ vAlpha*=clamp(1.25-distC*0.07,0.45,1.0); // depth fade keeps front/back layers
+ float worldPerPixel=2.*distC*uTanHalfFov/(uViewportH*uPixelRatio);
+ vec3 P=C+W*(aSide*0.5*widthPx*uPixelRatio*worldPerPixel);
+ vSide=aSide;vU=aU;
+ gl_Position=projectionMatrix*viewMatrix*vec4(P,1.);}`;
+const RIBBON_FRAG=COMMON+`
+varying float vSide,vU,vBright,vAlpha;
+void main(){float core=pow(max(1.-abs(vSide),0.),1.6);
+ float glow=0.55+0.9*pow(0.5+0.5*sin(6.2831853*(vU*3.0-uTime*0.07)+vBright*9.),4.);
+ #ifdef SECONDARY
+ float a=vAlpha*(0.16+0.72*core); // secondary readability, core still soft-edged
+ vec3 col=treeColor(clamp(vBright,0.,1.))*vBright*glow*(0.30+0.85*core)*1.3;
+ #else
+ float a=vAlpha*(0.10+0.55*core);
+ vec3 col=treeColor(clamp(vBright,0.,1.))*vBright*glow*(0.22+0.75*core);
+ #endif
+ gl_FragColor=vec4(col,a);}`;
+function ribbonMat(sec){return new THREE.ShaderMaterial({uniforms,transparent:true,
+ depthTest:true,depthWrite:false,blending:THREE.AdditiveBlending,side:THREE.DoubleSide,
+ defines:sec?{SECONDARY:1}:{},vertexShader:RIBBON_VERT,fragmentShader:RIBBON_FRAG});}
+const mainRibbon=new THREE.Mesh(ribbonGeo(9,320),ribbonMat(false));mainRibbon.renderOrder=3;mainRibbon.frustumCulled=false;
+const secRibbon=new THREE.Mesh(ribbonGeo(NSEC,40),ribbonMat(true));secRibbon.renderOrder=2;secRibbon.frustumCulled=false;
+scene.add(secRibbon,mainRibbon);
+
+// ---- particles 70000 gl_Points ----
+const N=180000,TG=8;
+const pPos=new Float32Array(N*3),pP0=new Float32Array(N*3),pOff=new Float32Array(N*3);
+const pData=new Float32Array(N*4),pGather=new Float32Array(N*4),pFlow=new Float32Array(N*4); // + flow: speedFactor,direction,twinkleFreq,brightVar/tail
+for(let i=0;i<N;i++){const r=rng();let cls,curveId,targetU;
+ if(r<.60){cls=0;curveId=Math.floor(rng()*9);targetU=Math.pow(rng(),.92);}
+ else if(r<.75){cls=1;curveId=Math.floor(rng()*NSEC);targetU=rng();}
+ else if(r<.90){cls=2;curveId=-1;targetU=rng();}
+ else if(r<.97){cls=3;curveId=Math.floor(rng()*9);targetU=rng();}
+ else{cls=4;curveId=Math.floor(rng()*9);targetU=rng();}
+ // start: shell around / below tree
+ const ang=rng()*6.283,rad=1.7+rng()*1.6;
+ pP0.set([rad*Math.cos(ang),-1.9+rng()*3.4,rad*Math.sin(ang)],i*3);
+ const sig=cls===2?0:.016+rng()*.03;
+ pOff.set([(rng()-.5)*2*sig,(rng()-.5)*2*sig,(rng()-.5)*2*sig],i*3);
+ pData.set([cls,curveId,targetU,rng()*6.283],i*4);
+ const delay=cls===2?0:(rng()*.45*TG),dur=(.35+rng()*.35)*TG;
+ pGather.set([delay,Math.min(dur,TG-delay),.7+rng()*.7,
+  cls===4?2.6+rng()*1.6:cls===3?1.8+rng():.9+rng()*1.3],i*4);
+ // per-particle flow: varied speed, some reverse (mostly secondary), varied twinkle; cls4 tail factor
+ const dir=(cls===1&&rng()<.35)||(cls===0&&rng()<.12)?-1:1;
+ pFlow.set([.45+rng()*1.15,dir,.6+rng()*2.6,cls===4?Math.pow(rng(),1.6):.65+rng()*.7],i*4);}
+const pg=new THREE.BufferGeometry();
+pg.setAttribute('position',new THREE.BufferAttribute(pPos,3));
+pg.setAttribute('aP0',new THREE.BufferAttribute(pP0,3));
+pg.setAttribute('aOff',new THREE.BufferAttribute(pOff,3));
+pg.setAttribute('aData',new THREE.BufferAttribute(pData,4));
+pg.setAttribute('aGather',new THREE.BufferAttribute(pGather,4));
+pg.setAttribute('aFlow',new THREE.BufferAttribute(pFlow,4));
+pg.setDrawRange(0,70000);
+const PART_VERT=COMMON+`
+attribute vec3 aP0,aOff;attribute vec4 aData,aGather,aFlow;
+varying vec3 vCol;varying float vAlpha;
+float easeIO(float x,float sp){x=clamp(x,0.,1.);float e=x*x*(3.-2.*x);
+ return pow(e,1.15/sp)* (sp>1.?1.:1.) ;}
+vec3 targetPoint(float cls,int id,float u,float t){
+ if(cls<0.5||cls>2.5) return curvePointMain(id,u,t);
+ return curvePointSec(id,u);}
+void main(){float cls=aData.x;int id=int(aData.y+0.5);float tu=aData.z;float phase=aData.w;
+ float delay=aGather.x,dur=aGather.y,spd=aGather.z;
+ float flowSpeed=(cls>3.5?0.20:cls>2.5?0.010:cls>1.5?0.0:cls>0.5?0.034:0.026)*aFlow.x*aFlow.y;
+ float arrival=delay+dur;
+ float elapsed=max(uGatherTime-arrival,0.);
+ float tau=0.55;
+ float flowDist=flowSpeed*(elapsed-tau*(1.-exp(-elapsed/tau))); // smooth accel from 0
+ float flowU=fract(tu+flowDist);
+ vec3 Pflow=cls>1.5&&cls<2.5?aP0:targetPoint(cls,id,flowU,uTime)+aOff;
+ float sRaw=clamp((uGatherTime-delay)/dur,0.,1.);
+ float s=easeIO(sRaw,spd);
+ vec3 P1=cls>1.5&&cls<2.5?aP0:targetPoint(cls,id,tu,uTime)+aOff;
+ vec3 dir=P1-aP0;vec3 perp=normalize(cross(dir,vec3(0.,1.,0.))+vec3(1e-5));
+ float swirl=sin(phase+s*6.2831853)*0.45*(1.-s)*s*4.*0.25;
+ vec3 C1=mix(aP0,P1,0.33)+perp*swirl+vec3(0.,0.35*sin(phase),0.);
+ vec3 C2=mix(aP0,P1,0.72)-perp*swirl*0.7+vec3(0.,0.18*cos(phase),0.);
+ float w=1.-s;
+ vec3 Pbez=w*w*w*aP0+3.*w*w*s*C1+3.*w*s*s*C2+s*s*s*P1;
+ float trans=smoothstep(arrival,arrival+0.6,uGatherTime);
+ vec3 P=mix(Pbez,Pflow,trans);
+ if(cls>1.5&&cls<2.5){P=aP0+0.06*vec3(sin(uTime*.21+phase),sin(uTime*.17+phase*2.),cos(uTime*.19+phase));}
+ else P+=0.006*vec3(sin(uTime*1.3+phase),cos(uTime*1.1+phase),sin(uTime*.9+phase*2.));
+ vec4 mv=viewMatrix*vec4(P,1.);
+ float twRaw=0.5+0.5*sin(uTime*aFlow.z*2.2+phase*7.);
+ float tw=cls>2.5&&cls<3.5?pow(twRaw,3.):0.78+0.34*twRaw;
+ float breathe=0.94+0.06*sin(uTime*0.45);
+ float arrivePulse=exp(-pow(uGatherTime-arrival,2.)*1.4)*0.7; // local pulse on arrival
+ float tail=cls>3.5?(0.25+0.75*aFlow.w):1.0;
+ float baseA=(cls>3.5?.95:cls>2.5?.2+.6*tw:cls>1.5?.17:cls>0.5?.34:.5)*tw*breathe*tail;
+ float gatherA=mix(0.25,1.,sRaw);
+ vAlpha=baseA*gatherA*(1.+arrivePulse);
+ float v=fract(phase*0.37);
+ vCol=treeColor(v)*(cls>3.5?1.7:cls>2.5?1.1:cls>1.5?.42:.74)*(cls>3.5?tail:aFlow.w)*(1.+arrivePulse*0.6);
+ float size=aGather.w*(cls>3.5?(0.45+0.75*aFlow.w):1.)*uPixelRatio*140./max(-mv.z,0.1)*0.04;
+ gl_PointSize=clamp(size,1.0,26.0*uPixelRatio);
+ gl_Position=projectionMatrix*mv;}`;
+const PART_FRAG=COMMON+`
+varying vec3 vCol;varying float vAlpha;
+void main(){vec2 d=gl_PointCoord-0.5;float r2=dot(d,d);
+ float a=smoothstep(0.25,0.02,r2)*vAlpha;
+ if(a<0.004)discard;
+ gl_FragColor=vec4(vCol*(0.7+0.9*smoothstep(0.08,0.0,r2)),a);}`;
+const points=new THREE.Points(pg,new THREE.ShaderMaterial({uniforms,transparent:true,
+ depthTest:true,depthWrite:false,blending:THREE.AdditiveBlending,
+ vertexShader:PART_VERT,fragmentShader:PART_FRAG}));
+points.renderOrder=4;points.frustumCulled=false;scene.add(points);
+
+// ================= V1.4-A scene environment (additive layer; tree untouched) =================
+// Deep-blue night sky + animated aurora dome, star points, two mountain silhouette rings,
+// horizon lake with animated ripple + fake tree reflection streak, sparse ambient dust.
+// All env animation reads the SAME uTime uniform as the tree (unified clock):
+// pause freezes everything, replay resets simT+gatherClock together. ?env=0 / button toggles.
+const envGroup=new THREE.Group();scene.add(envGroup);
+const envUniforms={uTime:uniforms.uTime,uColorMix:uniforms.uColorMix,uPixelRatio:uniforms.uPixelRatio};
+let envSeed=987654321;const erng=()=>{envSeed|=0;envSeed=envSeed+0x6D2B79F5|0;
+ let t=Math.imul(envSeed^envSeed>>>15,1|envSeed);t=t+Math.imul(t^t>>>7,61|t)^t;
+ return((t^t>>>14)>>>0)/4294967296;};
+const LAKE_Y=-1.80;
+// --- sky dome: gradient + aurora curtains (dim, never outshines tree) ---
+const sky=new THREE.Mesh(new THREE.SphereGeometry(30,48,28),new THREE.ShaderMaterial({
+ uniforms:envUniforms,side:THREE.BackSide,depthWrite:false,
+ vertexShader:`varying vec3 vDir;void main(){vDir=position;
+  gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
+ fragmentShader:`uniform float uTime;varying vec3 vDir;
+  float hash(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);
+   return fract(p.x*p.y);} // sin-free hash: mobile mediump-safe, no banding blocks
+  float noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
+   return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y);}
+  void main(){vec3 d=normalize(vDir);float el=d.y;float az=atan(d.z,d.x);
+   vec2 circ=vec2(cos(az),sin(az)); // periodic azimuth coords: no seam at az=+/-PI
+   vec3 col=mix(vec3(.015,.03,.075),vec3(.004,.008,.03),smoothstep(-.05,.65,el)); // deep blue
+   col+=vec3(.05,.07,.13)*pow(max(0.,1.-abs(el+.02)*3.2),2.)*.55; // horizon glow
+   // aurora: 2 curtain bands, slow drift + vertical rays, strongest upper-left/right of frame
+   float band=0.;
+   for(int i=0;i<2;i++){float fi=float(i);
+    float center=.34+fi*.20+.07*sin(az*2.+uTime*.045+fi*2.1)+.05*noise(circ*1.6+vec2(fi*7.,uTime*.03));
+    float w=.10+fi*.05;
+    float curtain=exp(-pow((el-center)/w,2.));
+    float rays=.55+.45*sin(az*(46.+fi*22.)+3.*noise(circ*5.+vec2(0.,uTime*.05+fi))+uTime*.12);
+    float fade=smoothstep(-.02,.16,el)*(1.-smoothstep(.62,.95,el));
+    band+=curtain*rays*fade*(i==0?1.:.55);}
+   vec3 aurora=mix(vec3(.05,.55,.38),vec3(.20,.35,.85),clamp(el*1.5,0.,1.));
+   aurora=mix(aurora,vec3(.45,.25,.75),.35*smoothstep(.35,.75,el));
+   col+=aurora*band*.20; // capped: background stays behind tree brightness
+   gl_FragColor=vec4(col,1.);}`}));
+sky.renderOrder=-10;sky.frustumCulled=false;envGroup.add(sky);
+// --- stars: points on dome, twinkle, dim ---
+{const NS=1100,sp=new Float32Array(NS*3),sd=new Float32Array(NS*2);
+ for(let i=0;i<NS;i++){const az2=erng()*6.283,el2=Math.asin(erng()*.96+.02),R=28.5;
+  sp.set([R*Math.cos(el2)*Math.cos(az2),R*Math.sin(el2)-1.5,R*Math.cos(el2)*Math.sin(az2)],i*3);
+  sd.set([erng()*6.283,.6+erng()*1.5],i*2);}
+ const g=new THREE.BufferGeometry();
+ g.setAttribute('position',new THREE.BufferAttribute(sp,3));
+ g.setAttribute('aStar',new THREE.BufferAttribute(sd,2));
+ const stars=new THREE.Points(g,new THREE.ShaderMaterial({uniforms:envUniforms,transparent:true,
+  depthWrite:false,blending:THREE.AdditiveBlending,
+  vertexShader:`uniform float uTime,uPixelRatio;attribute vec2 aStar;varying float vA;
+   void main(){vA=.25+.55*pow(.5+.5*sin(uTime*aStar.y+aStar.x*7.),2.);
+    gl_PointSize=(1.+fract(aStar.x)*1.6)*uPixelRatio;
+    gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
+  fragmentShader:`varying float vA;void main(){vec2 d=gl_PointCoord-.5;
+   float a=smoothstep(.25,.02,dot(d,d))*vA*.7;if(a<.004)discard;
+   gl_FragColor=vec4(vec3(.75,.85,1.),a);}`}));
+ stars.renderOrder=-9;stars.frustumCulled=false;envGroup.add(stars);}
+// --- mountain silhouette rings (far lighter / near darker) ---
+function mountainRing(radius,baseH,amp,color,order,phase){
+ const SEG=220,pos=[],idx=[];
+ const hAt=i=>{const a=i/SEG*6.283;
+  return baseH+amp*(.55*Math.abs(Math.sin(a*3+phase))+.30*Math.abs(Math.sin(a*7+phase*2.7))
+   +.18*Math.abs(Math.sin(a*13+phase*5.1)));}
+ for(let i=0;i<=SEG;i++){const a=i/SEG*6.283,x=radius*Math.cos(a),z=radius*Math.sin(a);
+  pos.push(x,LAKE_Y-.15,z,x,hAt(i),z);}
+ for(let i=0;i<SEG;i++){const b=i*2;idx.push(b,b+1,b+2,b+1,b+3,b+2);}
+ const g=new THREE.BufferGeometry();
+ g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));g.setIndex(idx);
+ const m=new THREE.Mesh(g,new THREE.MeshBasicMaterial({color,side:THREE.DoubleSide}));
+ m.renderOrder=order;m.frustumCulled=false;return m;}
+envGroup.add(mountainRing(19,-.55,1.55,0x0a1730,-8,1.7));
+envGroup.add(mountainRing(15,-.85,1.15,0x060f22,-7,4.2));
+// --- lake: dark water, moving ripple normal sparkle, tree reflection streak (fake, animated) ---
+const lake=new THREE.Mesh(new THREE.CircleGeometry(20,72),new THREE.ShaderMaterial({
+ uniforms:envUniforms,transparent:true,depthWrite:false,
+ vertexShader:`varying vec3 vW;void main(){vec4 w=modelMatrix*vec4(position,1.);vW=w.xyz;
+  gl_Position=projectionMatrix*viewMatrix*w;}`,
+ fragmentShader:`uniform float uTime,uColorMix;varying vec3 vW;
+  float hash(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);
+   return fract(p.x*p.y);}
+  float noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
+   return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y);}
+  void main(){vec2 p=vW.xz;float r=length(p);
+   vec3 col=mix(vec3(.012,.03,.07),vec3(.004,.01,.03),smoothstep(0.,16.,r));
+   // ambient ripples: two moving noise fields -> sparkle, continuous propagation feel
+   float rip=noise(p*2.6+vec2(uTime*.16,uTime*.11))*noise(p*5.2-vec2(uTime*.13,0.));
+   col+=vec3(.10,.18,.32)*pow(rip,3.)*.8;
+   float rings=sin(r*7.-uTime*1.1)*exp(-r*.28);
+   col+=vec3(.06,.12,.22)*max(rings,0.)*.10;
+   // tree reflection: elongated shimmering streak toward viewer (+z) + radial halo at base
+   float streakW=.55+.30*max(p.y,0.);
+   float streak=exp(-pow(p.x/streakW,2.))*exp(-max(p.y,0.)*.30)*step(-1.2,p.y);
+   float shimmer=.55+.45*noise(vec2(p.x*9.,p.y*3.2-uTime*.9));
+   vec3 refl=mix(vec3(.45,.68,1.),vec3(1.,.72,.38),uColorMix);
+   col+=refl*streak*shimmer*.20;
+   col+=refl*exp(-r*1.15)*.14*(.7+.3*sin(uTime*.8+r*4.)); // base halo breathing
+   col+=vec3(.05,.20,.16)*exp(-abs(p.y+6.)*.18)*exp(-pow(p.x/7.,2.))*.35; // faint aurora wash far side
+   float alpha=1.-smoothstep(12.5,18.5,r); // fully melt before disc edge: no hard rim line
+   gl_FragColor=vec4(col,alpha);}`}));
+lake.rotation.x=-Math.PI/2;lake.position.y=LAKE_Y;lake.renderOrder=-6;lake.frustumCulled=false;
+envGroup.add(lake);
+// --- ambient dust: sparse, slow drift, dim ---
+{const ND=900,dp=new Float32Array(ND*3),dd=new Float32Array(ND*2);
+ for(let i=0;i<ND;i++){const a=erng()*6.283,rad=1.9+erng()*5.5;
+  dp.set([rad*Math.cos(a),-1.6+erng()*4.6,rad*Math.sin(a)],i*3);
+  dd.set([erng()*6.283,.5+erng()],i*2);}
+ const g=new THREE.BufferGeometry();
+ g.setAttribute('position',new THREE.BufferAttribute(dp,3));
+ g.setAttribute('aDust',new THREE.BufferAttribute(dd,2));
+ const dust=new THREE.Points(g,new THREE.ShaderMaterial({uniforms:envUniforms,transparent:true,
+  depthWrite:false,blending:THREE.AdditiveBlending,
+  vertexShader:`uniform float uTime,uPixelRatio;attribute vec2 aDust;varying float vA;
+   void main(){vec3 P=position+vec3(sin(uTime*.11*aDust.y+aDust.x)*.35,
+     sin(uTime*.07*aDust.y+aDust.x*2.)*.22,cos(uTime*.09*aDust.y+aDust.x)*.35);
+    vec4 mv=modelViewMatrix*vec4(P,1.);
+    vA=.10+.16*pow(.5+.5*sin(uTime*aDust.y+aDust.x*9.),2.);
+    gl_PointSize=clamp((1.1+fract(aDust.x*3.)*1.8)*uPixelRatio*3.2/max(-mv.z,.1),1.,5.*uPixelRatio);
+    gl_Position=projectionMatrix*mv;}`,
+  fragmentShader:`varying float vA;void main(){vec2 d=gl_PointCoord-.5;
+   float a=smoothstep(.25,.02,dot(d,d))*vA;if(a<.004)discard;
+   gl_FragColor=vec4(vec3(.65,.78,1.),a);}`}));
+ dust.renderOrder=1;dust.frustumCulled=false;envGroup.add(dust);}
+let envOn=Q.get('env')!=='0';envGroup.visible=envOn;
+window.__ENV_STATS={version:'V1.4-A-fix',viewportSync:'visualViewport+composerPR',auroraSeam:'periodic-az',skyDome:true,auroraBands:2,stars:1100,
+ mountainRings:2,lake:true,reflectionStreak:true,ambientDust:900,envOn,
+ unifiedClock:'uTime shared; pause freezes all; replay resets simT+gatherClock'};
+
+
+// interaction
+let drag=false,lx=0,ly=0,paused=false;const pointers=new Map();let pinchD=0;
+const cv=document.getElementById('c');
+cv.addEventListener('pointerdown',e=>{pointers.set(e.pointerId,[e.clientX,e.clientY]);drag=true;lx=e.clientX;ly=e.clientY;cv.setPointerCapture(e.pointerId);});
+cv.addEventListener('pointermove',e=>{if(!pointers.has(e.pointerId))return;pointers.set(e.pointerId,[e.clientX,e.clientY]);
+ if(pointers.size===2){const p=[...pointers.values()];const d=Math.hypot(p[0][0]-p[1][0],p[0][1]-p[1][1]);
+  if(pinchD>0)dist=Math.max(3.4,Math.min(11,dist*pinchD/d));pinchD=d;return;}
+ if(!drag)return;az-=(e.clientX-lx)*.008;pol-=(e.clientY-ly)*.006;
+ pol=Math.max(.35,Math.min(2.6,pol));lx=e.clientX;ly=e.clientY;});
+const endPointer=e=>{pointers.delete(e.pointerId);if(pointers.size<2)pinchD=0;if(!pointers.size)drag=false;};
+cv.addEventListener('pointerup',endPointer);cv.addEventListener('pointercancel',endPointer);
+cv.addEventListener('wheel',e=>{dist=Math.max(3.4,Math.min(11,dist+e.deltaY*.01));});
+document.querySelectorAll('[data-v]').forEach(b=>b.onclick=()=>{az=views[b.dataset.v][0];pol=views[b.dataset.v][1];});
+document.getElementById('replay').onclick=()=>{gatherClock=0;simT=0;}; // unified clock: replay resets env+tree together
+document.getElementById('pause').onclick=e=>{paused=!paused;e.target.textContent=paused?'继续':'暂停';};
+document.getElementById('color').oninput=e=>uniforms.uColorMix.value=+e.target.value;
+document.getElementById('count').oninput=e=>{pg.setDrawRange(0,+e.target.value);
+ document.getElementById('info').textContent=e.target.value+'粒子';};
+const qualityCfg={low:{n:70000,dpr:1.25},med:{n:120000,dpr:1.5},high:{n:180000,dpr:1.75}};
+let degradeStep=0;
+function applyQuality(q){const c=qualityCfg[q];pg.setDrawRange(0,c.n);
+ document.getElementById('count').value=c.n;
+ renderer.setPixelRatio(Math.min(devicePixelRatio,c.dpr));resize();
+ document.getElementById('info').textContent=c.n+'粒子';}
+document.getElementById('quality').onchange=e=>{degradeStep=0;applyQuality(e.target.value);};
+const widthSel=document.getElementById('widthTier');widthSel.value=widthTier;
+widthSel.onchange=e=>{uniforms.uMainWidthScale.value=WIDTH_SCALES[e.target.value];};
+const bloomBtn=document.getElementById('bloomBtn');
+function syncBloom(){bloomBtn.textContent=bloomOn?'Bloom 开':'Bloom 关';}
+bloomBtn.onclick=()=>{bloomOn=!bloomOn;syncBloom();};syncBloom();
+const envBtn=document.getElementById('envBtn');
+function syncEnv(){envBtn.textContent=envOn?'环境 开':'环境 关';envGroup.visible=envOn;}
+envBtn.onclick=()=>{envOn=!envOn;syncEnv();};syncEnv();
+if(Q.get('count')){const n=Math.min(180000,+Q.get('count'));pg.setDrawRange(0,n);
+ document.getElementById('count').value=n;document.getElementById('info').textContent=n+'粒子';}
+else document.getElementById('info').textContent='70000粒子';
+if(Q.get('color'))document.getElementById('color').value=Q.get('color');
+let last=performance.now(),simT=parseFloat(Q.get('t')||0),
+ gatherClock=Q.get('gather')==='done'?99:parseFloat(Q.get('gather')||0);
+let fpsEMA=60,slowTime=0,fpsShown=0;
+function frame(now){requestAnimationFrame(frame);
+ const rawDt=(now-last)/1000;const dt=Math.min(.05,rawDt);last=now;
+ if(!paused){simT+=dt;gatherClock+=dt;} // unified clock: pause freezes gather+flow+twinkle together
+ uniforms.uTime.value=simT;
+ uniforms.uGatherTime.value=gatherClock;
+ // dynamic degrade: bloom -> pixel ratio -> particle count (structure last)
+ if(rawDt>0&&rawDt<0.5)fpsEMA=fpsEMA*0.95+(1/rawDt)*0.05;
+ if(!paused&&simT>4&&fpsEMA<27){slowTime+=dt;
+  if(slowTime>3){slowTime=0;degradeStep++;
+   if(degradeStep===1&&bloomOn){bloomOn=false;syncBloom();}
+   else if(degradeStep===2){renderer.setPixelRatio(Math.max(1,renderer.getPixelRatio()-0.35));resize();}
+   else if(degradeStep===3){const cur=pg.drawRange.count;const n=Math.max(50000,Math.floor(cur*0.65));
+    pg.setDrawRange(0,n);document.getElementById('count').value=n;
+    document.getElementById('info').textContent=n+'粒子(自动降级)';}}}
+ else slowTime=Math.max(0,slowTime-dt);
+ if(now-fpsShown>1000){fpsShown=now;
+  if(Q.get('diag')==='1'){resize();const v=window.__VIEWPORT;
+   document.getElementById('hud').textContent='DIAG inner '+v.inner+' visual '+v.visual+
+   ' css '+v.css+' buffer '+v.buffer+' dpr '+v.dpr+' pr '+v.pixelRatio+
+   ' aspect '+v.aspect+' fov '+v.fov.toFixed(1)+' composerRT '+v.composerRT+
+   ' gl '+(renderer.capabilities.isWebGL2?'WebGL2':'WebGL1');}
+  else document.getElementById('hud').textContent='V1.4-A-fix sec300 width='+widthSel.value+'×'+uniforms.uMainWidthScale.value.toFixed(1)+' · '+Math.round(fpsEMA)+'fps · DPR'+renderer.getPixelRatio().toFixed(2)+' · '+renderer.domElement.width+'×'+renderer.domElement.height+' · 拖动旋转';}
+ uniforms.uViewportH.value=viewH;uniforms.uPixelRatio.value=renderer.getPixelRatio();
+ const dEff=dist*fitDist;
+ camera.position.set(dEff*Math.sin(pol)*Math.sin(az),dEff*Math.cos(pol),dEff*Math.sin(pol)*Math.cos(az));
+ camera.lookAt(0,0,0);
+ sky.position.copy(camera.position); // dome centred on camera: no parallax seam/edge
+ if(bloomOn)composer.render();else renderer.render(scene,camera);}
+requestAnimationFrame(frame);
+</script></body></html>
