@@ -10,14 +10,14 @@
   html,body{margin:0;height:100%;overflow:hidden;background:#05061a;font-family:system-ui,sans-serif}
   #app{position:fixed;inset:0;touch-action:none}
   canvas{display:block}
-  #merry{position:fixed;left:0;right:0;bottom:6vh;text-align:center;pointer-events:none;
-    font-family:'Great Vibes',cursive;font-size:clamp(38px,9vw,84px);color:#ffe9b8;
+  #merry{position:fixed;left:0;right:0;bottom:4.5vh;text-align:center;pointer-events:none;
+    font-family:'Great Vibes',cursive;font-size:clamp(32px,8vw,72px);color:#ffe9b8;
     text-shadow:0 0 18px rgba(255,190,80,.85),0 0 46px rgba(255,150,40,.45);opacity:0}
   #hud{position:fixed;top:14px;left:0;right:0;text-align:center;pointer-events:none;
-    color:rgba(255,240,210,.85);letter-spacing:.35em;font-size:12px;text-shadow:0 0 12px rgba(120,140,255,.8)}
-  #bar{position:fixed;bottom:18px;left:0;right:0;display:flex;gap:10px;justify-content:center}
+    color:rgba(255,240,210,.85);letter-spacing:.35em;font-size:10px;opacity:.75;text-shadow:0 0 12px rgba(120,140,255,.8)}
+  #bar{position:fixed;bottom:12px;left:0;right:0;display:flex;gap:10px;justify-content:center}
   button{background:rgba(20,18,54,.55);color:#ffefcf;border:1px solid rgba(255,222,176,.35);
-    border-radius:999px;padding:9px 18px;font-size:13px;cursor:pointer;backdrop-filter:blur(8px)}
+    border-radius:999px;padding:5px 13px;font-size:11px;opacity:.65;cursor:pointer;backdrop-filter:blur(8px)}
   #fallback{position:fixed;inset:0;display:none;align-items:center;justify-content:center;color:#ffe9b8;text-align:center;padding:24px}
 </style>
 <script type="importmap">
@@ -131,7 +131,7 @@ scene.add(bg);
 
 /* ============ 树体几何约定：Y 向上，底 y=-1.55 宽，顶 y=1.55 尖 ============ */
 const Y_BOT=-1.55, Y_TOP=1.55, TREE_H=Y_TOP-Y_BOT;
-const profile = t => 1.32*Math.pow(1-t,.8)+.01; /* 仅丝带/装饰贴合参考 */
+const profile = t => 1.0*Math.pow(1-t,.8)+.01; /* 仅丝带/装饰贴合参考 */
 
 /* ============ 树体：枝条决定轮廓（禁止锥面填粒子） ============
    中心主轴 → 多层主枝（层数/枝数/长度/垂度全随机不齐）
@@ -139,7 +139,7 @@ const profile = t => 1.32*Math.pow(1-t,.8)+.01; /* 仅丝带/装饰贴合参考 
    轮廓由枝长参差、枝间空隙、梢部毛边自然长出，无光滑锥面。 */
 const TREE_MAX = qFull ? 600000 : (qLow ? 120000 : (isMobile ? 280000 : 440000));
 /* 包络仅作枝长上限参考，不直接生成粒子 */
-const envelope = t => 1.32*Math.pow(1-t,.8)+.01;
+const envelope = t => 1.0*Math.pow(1-t,.8)+.01;
 function bez(p0,p1,p2,p3,s,out){
   const u=1-s,a=u*u*u,b=3*u*u*s,c=3*u*s*s,d=s*s*s;
   out[0]=a*p0[0]+b*p1[0]+c*p2[0]+d*p3[0];
@@ -147,150 +147,94 @@ function bez(p0,p1,p2,p3,s,out){
   out[2]=a*p0[2]+b*p1[2]+c*p2[2]+d*p3[2];
   return out;
 }
-function makeBranches(){
-  const branches=[];   /* {p0,p1,p2,p3,len,tier,main} */
-  const TIERS=22;                                      /* 层数少→每层裙边台阶明显 */
-  let golden=0;
-  /* 扇区空隙：预选整簇缺失的角度扇区（按层错开），留真空隙 */
-  const gapSectors=[];
-  for(let g=0;g<26;g++) gapSectors.push({a:rnd()*TAU,w:.28+rnd()*.5,t0:rnd(),th:.14+rnd()*.2});
-  const inGap=(ang,t)=>gapSectors.some(g=>{
-    let d=Math.abs(((ang-g.a)%TAU+TAU)%TAU); if(d>Math.PI)d=TAU-d;
-    return d<g.w/2 && Math.abs(t-g.t0)<g.th/2; });
-  for(let ti=0;ti<TIERS;ti++){
-    const tBase=ti/(TIERS-1);
-    const t=clamp(.01+Math.pow(tBase,.94)*.96+(rnd()-.5)*.008,0,.985);
-    const y0=Y_BOT+t*TREE_H;
-    /* 层间半径阶梯：包络按层量化，下层明显宽于上层形成裙边台阶 */
-    const tierEnv=envelope(Math.floor(tBase*11)/11)*(1.06-tBase*.04);
-    const nBranch=7+((rnd()*6)|0);                    /* 每层7-12枝 */
-    golden+=2.39996*(.7+rnd()*.6);
-    for(let bi=0;bi<nBranch;bi++){
-      if(rnd()<.16) continue;                          /* 随机缺枝 → 空隙 */
-      const ang=golden+bi*TAU/nBranch+(rnd()-.5)*.4;
-      if(inGap(ang,t)) continue;                       /* 整扇区缺失 */
-      const dx=Math.cos(ang),dz=Math.sin(ang);
-      /* 枝长方差拉大 .45~1.25 倍包络：长枝尖冲出形成锯齿，短枝留凹口 */
-      const len=tierEnv*(.45+Math.pow(rnd(),1.4)*.68); /* 上限1.13倍包络，底裙不再横刺出画面 */
-      const droop=(.22+rnd()*.42)*(1-t*.5);            /* 强下垂，梢在轮廓外垂挂尖角 */
-      const lift=(rnd()-.35)*.10;
-      const p0=[dx*.03,y0,dz*.03];
-      const p1=[dx*len*.38,y0+len*.10+lift,dz*len*.38];
-      const p2=[dx*len*.74,y0-len*droop*.55,dz*len*.74];
-      const p3=[dx*len,y0-len*droop-len*.05,dz*len];   /* 梢部下垂尖角，不上扬 */
-      branches.push({p0,p1,p2,p3,len,t,main:true,ang});
-      /* 次级枝：沿主枝左右交替分叉 */
-      const nSub=4+((rnd()*4)|0);
-      for(let si=0;si<nSub;si++){
-        const s=.22+.72*(si+ .3+rnd()*.7)/nSub;
-        const base=bez(p0,p1,p2,p3,s,[0,0,0]);
-        const side=(si%2?1:-1)*(0.45+rnd()*.55);
-        const sa=ang+side, sdx=Math.cos(sa),sdz=Math.sin(sa);
-        const slen=len*(.5-.32*s)*(.55+rnd()*.95);
-        if(slen<.03) continue;
-        const sdroop=droop*(.7+rnd()*.7);
-        branches.push({
-          p0:base.slice(),
-          p1:[base[0]+sdx*slen*.4, base[1]+slen*.06, base[2]+sdz*slen*.4],
-          p2:[base[0]+sdx*slen*.75, base[1]-slen*sdroop*.5, base[2]+sdz*slen*.75],
-          p3:[base[0]+sdx*slen, base[1]-slen*sdroop+slen*.06, base[2]+sdz*slen],
-          len:slen,t,main:false,ang:sa});
+
+/* 显式枝裙：9 层裙边，层间半径阶梯差 ~18%，裙边下缘垂挂锯齿，层间暗空隙带 */
+const SKIRTS=[];
+for(let i=0;i<9;i++){
+  const R=1.02*Math.pow(.82,i), y=-1.12+i*.295, droop=.36-i*.022;
+  const nC=Math.max(9,Math.round(20-i*1.3)), clusters=[];
+  const off=rnd()*TAU;
+  for(let c=0;c<nC;c++){
+    if(rnd()<.08) continue;                       /* 整簇缺失留空隙 */
+    clusters.push({ang:off+c*TAU/nC+(rnd()-.5)*.14,
+      rf:.86+rnd()*.22,                            /* 簇尖半径参差，冲出/凹入 */
+      droop:droop*(.75+rnd()*.55), yj:(rnd()-.5)*.07});
+  }
+  SKIRTS.push({R,y,droop,clusters,w:R});
+}
+const skirtCum=[]; let skirtTotal=0;
+for(const sk of SKIRTS){ skirtTotal+=sk.w; skirtCum.push(skirtTotal); }
+function pickSkirt(){ const r=rnd()*skirtTotal; let i=0; while(skirtCum[i]<r)i++; return SKIRTS[i]; }
+
+function buildTree(n){
+  const coreN=Math.floor(n*.68), glowN=n-coreN;
+  const mk=m=>({pos:new Float32Array(m*3),start:new Float32Array(m*3),
+    col:new Float32Array(m*3),size:new Float32Array(m),seed:new Float32Array(m),n:m});
+  const core=mk(coreN), glow=mk(glowN);
+  const bins=Array.from({length:12},()=>({n:0,maxR:0,sumR:0}));
+  function place(d,idx,isCore){
+    const i3=idx*3; let x,y,z,tip=0;
+    const roll=rnd();
+    if(roll<.04){ /* 树尖收束 */
+      const t=rnd(), ang=rnd()*TAU, rr=.16*(1-t)*(.6+rnd()*.6);
+      x=Math.cos(ang)*rr; z=Math.sin(ang)*rr; y=1.24+t*.34; tip=t;
+    } else {
+      const sk=pickSkirt();
+      if(isCore && rnd()<.42){ /* 内层实体核：阶梯半径内密填，不透底 */
+        const ang=rnd()*TAU, rr=sk.R*.8*Math.sqrt(rnd());
+        x=Math.cos(ang)*rr; z=Math.sin(ang)*rr;
+        y=sk.y-.22+rnd()*.34; tip=rr/sk.R;
+      } else { /* 裙边枝簇：沿簇下垂，簇间空隙，下缘锯齿尖角 */
+        const cl=sk.clusters[(rnd()*sk.clusters.length)|0];
+        const s=Math.pow(rnd(),isCore?.8:.62); tip=s;         /* glow 偏梢部 */
+        const rr=sk.R*cl.rf*(.22+.78*s)+gauss()*.022;
+        const ang=cl.ang+gauss()*.055*(1.15-s*.6);
+        x=Math.cos(ang)*rr; z=Math.sin(ang)*rr;
+        y=sk.y+cl.yj-cl.droop*Math.pow(s,1.7)-Math.abs(gauss())*.028+gauss()*.02;
+        if(s>.86) y-= (s-.86)*.55;                            /* 簇尖垂挂尖角 */
       }
     }
-  }
-  /* 树尖：几条短枝向上收束成参差尖端，非光滑锥尖 */
-  for(let i=0;i<24;i++){
-    const ang=rnd()*TAU,dx=Math.cos(ang),dz=Math.sin(ang);
-    const y0=Y_TOP-.38+rnd()*.18, len=.04+rnd()*.11;
-    branches.push({p0:[0,y0,0],p1:[dx*len*.4,y0+.09,dz*len*.4],
-      p2:[dx*len*.8,y0+.16,dz*len*.8],p3:[dx*len,y0+.20+rnd()*.1,dz*len],
-      len:.3,t:.97,main:false,ang});
-  }
-  return branches;
-}
-const BRANCHES=makeBranches();
-/* 按枝长加权抽枝（累积表） */
-const branchCum=[]; let branchTotal=0;
-for(const b of BRANCHES){ branchTotal+=b.len*(b.main?1.25:1)*(1+1.3*b.t*b.t); branchCum.push(branchTotal); } /* 上部枝短，给顶部多分粒子防稀疏断层 */
-function pickBranch(){
-  const r=rnd()*branchTotal; let lo=0,hi=branchCum.length-1;
-  while(lo<hi){ const mid=(lo+hi)>>1; if(branchCum[mid]<r) lo=mid+1; else hi=mid; }
-  return BRANCHES[lo];
-}
-function buildTree(n){
-  const pos=new Float32Array(n*3), start=new Float32Array(n*3),
-        col=new Float32Array(n*3), size=new Float32Array(n), seed=new Float32Array(n);
-  const bp=[0,0,0];
-  const bins=Array.from({length:12},()=>({n:0,maxR:0,sumR:0}));
-  const sectorCount=new Array(36).fill(0);
-  const gridCount=new Array(12*36).fill(0);
-  for(let placed=0;placed<n;placed++){
-    const b=pickBranch();
-    /* 强聚簇：粒子吸附到枝上几个簇心，枝心密、簇间空，不要均匀撒 */
-    const clusterC=.18+.72*Math.floor(rnd()*4)/3;
-    const s=clamp(clusterC+gauss()*.085,0,1);
-    bez(b.p0,b.p1,b.p2,b.p3,s,bp);
-    /* 针叶簇偏移：垂直枝向散布，近梢收窄，下垂挂 */
-    const spread=(.012+.05*Math.sin(Math.PI*Math.min(s*1.12,1)))*(0.5+0.5*(1-b.t));
-    const tx=-Math.sin(b.ang),tz=Math.cos(b.ang);
-    const along=gauss()*spread*1.7, out=gauss()*spread*.8;
-    const hang=Math.abs(gauss())*spread*1.15;          /* 针叶下垂 */
-    let x=bp[0]+tx*along+Math.cos(b.ang)*out;
-    let z=bp[2]+tz*along+Math.sin(b.ang)*out;
-    let y=bp[1]-hang+gauss()*spread*.45;
-    y=clamp(y,Y_BOT-.06,Y_TOP+.05);
-    const rCap=envelope(b.t)*1.18+.03, rNow=Math.hypot(x,z);
-    if(rNow>rCap){ x*=rCap/rNow; z*=rCap/rNow; }   /* 枝尖可冲出包络但不失控溢出画面 */
-    const i3=placed*3;
-    pos[i3]=x; pos[i3+1]=y; pos[i3+2]=z;
-    const rr=Math.hypot(x,z), radial=rr/Math.max(envelope(b.t),.02);
-    const bin=clamp(((y-Y_BOT)/TREE_H*12)|0,0,11);
+    y=clamp(y,Y_BOT-.04,Y_TOP+.04);
+    d.pos[i3]=x; d.pos[i3+1]=y; d.pos[i3+2]=z;
+    const rr=Math.hypot(x,z), bin=clamp(((y-Y_BOT)/TREE_H*12)|0,0,11);
     bins[bin].n++; bins[bin].sumR+=rr; if(rr>bins[bin].maxR)bins[bin].maxR=rr;
-    const sec=clamp((((Math.atan2(z,x)+Math.PI)/TAU)*36)|0,0,35);
-    if(rr>envelope(b.t)*.55) sectorCount[sec]++;
-    gridCount[bin*36+sec]++;
-    /* 颜色：近干/枝根暗玫瑰金 → 枝中暖金 → 梢部香槟/暖白 */
-    const roll=rnd(); let cr,cg,cb,v;
-    const tip=s;                                        /* 沿枝位置决定明暗 */
-    if(roll<.015){ v=.3+.3*rnd(); cr=1;cg=.22;cb=.14; }
-    else if(tip<.3){ v=.16+.2*rnd(); cr=.95;cg=.54;cb=.2; }    /* 内层暗金不透底（去粉） */
-    else if(tip<.68){ v=.26+.36*rnd(); cr=1;cg=.7;cb=.26; }    /* 深金 */
-    else if(roll>.88){ v=.5+.55*rnd(); cr=1;cg=.94;cb=.76; }   /* 外层暖白亮点 */
-    else{ v=.38+.5*rnd(); cr=1;cg=.82;cb=.44; }                /* 香槟金 */
-    if(b.t<.18) v*=1.12;
-    col[i3]=cr*v; col[i3+1]=cg*v; col[i3+2]=cb*v;
-    size[placed]= rnd()<.06 ? 2.8+2.2*rnd() : 1.3+2.0*Math.pow(rnd(),1.3);
-    seed[placed]=rnd();
-    const arm=(rnd()*3)|0, rr2=.08+1.55*Math.pow(rnd(),.9);
+    let cr,cg,cb,v;
+    if(isCore){ /* 暗玫瑰金/深金实体 */
+      if(tip<.35){ v=.34+.22*rnd(); cr=.82;cg=.4;cb=.18; }
+      else if(tip<.75){ v=.42+.28*rnd(); cr=.95;cg=.58;cb=.2; }
+      else { v=.5+.3*rnd(); cr=1;cg=.7;cb=.3; }
+      if(rnd()<.02){ cr=.8;cg=.12;cb=.1; }
+      d.size[idx]=2.6+2.6*Math.pow(rnd(),1.2);
+    } else { /* 外层辉光亮点 */
+      const r2=rnd();
+      if(r2<.03){ v=.6+.5*rnd(); cr=1;cg=.2;cb=.14; }
+      else if(r2>.82){ v=.75+.65*rnd(); cr=1;cg=.95;cb=.78; }
+      else { v=.55+.6*rnd(); cr=1;cg=.8;cb=.42; }
+      d.size[idx]=1.0+1.7*Math.pow(rnd(),1.4);
+    }
+    d.col[i3]=cr*v; d.col[i3+1]=cg*v; d.col[i3+2]=cb*v;
+    d.seed[idx]=rnd();
+    const arm=(rnd()*3)|0, rr2=.08+1.4*Math.pow(rnd(),.9);
     const th=arm*TAU/3+rr2*3.6+(rnd()-.5)*.8;
-    start[i3]=Math.cos(th)*rr2; start[i3+1]=Math.sin(th)*rr2*.95; start[i3+2]=(rnd()-.5)*.18;
+    d.start[i3]=Math.cos(th)*rr2; d.start[i3+1]=Math.sin(th)*rr2*.95; d.start[i3+2]=(rnd()-.5)*.18;
   }
-  /* 轮廓不规则统计：各高度最大半径应参差而非光滑单调 */
+  for(let i=0;i<coreN;i++) place(core,i,true);
+  for(let i=0;i<glowN;i++) place(glow,i,false);
   const maxRs=bins.map(b=>+b.maxR.toFixed(3));
   const diffs=maxRs.slice(1).map((v,i)=>Math.abs(v-maxRs[i]));
-  window.__treeStats={branches:BRANCHES.length,
+  window.__treeStats={skirts:SKIRTS.map(sk=>({R:+sk.R.toFixed(3),y:+sk.y.toFixed(2),clusters:sk.clusters.length})),
+    core:coreN,glow:glowN,
     adjacentMaxRadiusDiff:+Math.max(...diffs).toFixed(3),
-    meanAdjacentDiff:+(diffs.reduce((a,c)=>a+c,0)/diffs.length).toFixed(3),
-    mainBranches:BRANCHES.filter(b=>b.main).length,
-    bins:bins.map(b=>({n:b.n,maxR:+b.maxR.toFixed(3),avgR:+(b.sumR/Math.max(b.n,1)).toFixed(3)})),
-    maxRadiusJitter:+(diffs.reduce((a,c)=>a+c,0)/diffs.length).toFixed(3)};
-  const maxSec=Math.max(...sectorCount);
-  window.__treeStats.sectorGapRate=+(sectorCount.filter(c=>c<maxSec*.18).length/36).toFixed(3);
-  /* 高度×扇区网格空隙率：每行以该行最大值18%为阈值，低占用格占比=真空隙 */
-  let gapCells=0;
-  for(let rI=0;rI<12;rI++){ const row=gridCount.slice(rI*36,rI*36+36);
-    const mx=Math.max(...row); gapCells+=row.filter(c=>c<mx*.18).length; }
-  window.__treeStats.gridGapRate=+(gapCells/(12*36)).toFixed(3);
-  window.__treeStats.sectorCounts=sectorCount;
+    bins:bins.map(b=>({n:b.n,maxR:+b.maxR.toFixed(3),avgR:+(b.sumR/Math.max(b.n,1)).toFixed(3)}))};
   console.table(window.__treeStats.bins);
   console.log('treeStats',JSON.stringify(window.__treeStats));
-  const g=new THREE.BufferGeometry();
-  g.setAttribute('position',new THREE.BufferAttribute(pos,3));
-  g.setAttribute('aStart',new THREE.BufferAttribute(start,3));
-  g.setAttribute('aColor',new THREE.BufferAttribute(col,3));
-  g.setAttribute('aSize',new THREE.BufferAttribute(size,1));
-  g.setAttribute('aSeed',new THREE.BufferAttribute(seed,1));
-  return {geo:g,count:n};
+  const toGeo=d=>{ const g=new THREE.BufferGeometry();
+    g.setAttribute('position',new THREE.BufferAttribute(d.pos,3));
+    g.setAttribute('aStart',new THREE.BufferAttribute(d.start,3));
+    g.setAttribute('aColor',new THREE.BufferAttribute(d.col,3));
+    g.setAttribute('aSize',new THREE.BufferAttribute(d.size,1));
+    g.setAttribute('aSeed',new THREE.BufferAttribute(d.seed,1)); return g; };
+  return {coreGeo:toGeo(core),glowGeo:toGeo(glow),coreCount:coreN,glowCount:glowN,count:n};
 }
 
 const particleVert=`
@@ -323,28 +267,38 @@ const particleVert=`
     vC=c; vA=uOpacity;
   }`;
 const particleFrag=`
-  precision mediump float; varying vec3 vC; varying float vA;
+  precision mediump float; varying vec3 vC; varying float vA; uniform float uCore;
   void main(){
     vec2 c=gl_PointCoord-.5; float d2=dot(c,c)*4.;
     if(d2>1.) discard;
-    float a=(exp(-d2*7.5)+exp(-d2*2.2)*.1)*vA;   /* 锐利颗粒核，少雾感 */
-    vec3 tc=vC*a; tc=tc/(1.+tc*.55);             /* 压住叠白 */
-    gl_FragColor=vec4(tc,1.);
+    if(uCore>.5){ /* 实体核：实心颗粒遮挡背景，不透底 */
+      float a=smoothstep(1.,.55,d2)*vA;
+      gl_FragColor=vec4(vC*(.82+.3*exp(-d2*3.)),a);
+    } else {      /* 辉光层：加色亮点 */
+      float a=(exp(-d2*7.5)+exp(-d2*2.2)*.1)*vA;
+      vec3 tc=vC*a; tc=tc/(1.+tc*.55);
+      gl_FragColor=vec4(tc,1.);
+    }
   }`;
-function particleMaterial(twinkle,shade){
+function particleMaterial(twinkle,shade,isCore){
   return new THREE.ShaderMaterial({
-    transparent:true, depthWrite:false, depthTest:true,
-    blending:THREE.AdditiveBlending,
+    transparent:true, depthWrite:!!isCore, depthTest:true,
+    blending:isCore?THREE.NormalBlending:THREE.AdditiveBlending,
     uniforms:{ uTime:{value:0},uAssemble:{value:0},uScale:{value:1},
-               uOpacity:{value:1},uTwinkle:{value:twinkle},uShade:{value:shade} },
+               uOpacity:{value:1},uTwinkle:{value:twinkle},uShade:{value:shade},
+               uCore:{value:isCore?1:0} },
     vertexShader:particleVert, fragmentShader:particleFrag });
 }
 
 const treeData=buildTree(TREE_MAX);
-const treeMat=particleMaterial(.42,.55);
-const tree=new THREE.Points(treeData.geo,treeMat);
-tree.frustumCulled=false;
-world.add(tree);
+const coreMat=particleMaterial(.1,.55,true);
+const treeCore=new THREE.Points(treeData.coreGeo,coreMat);
+treeCore.frustumCulled=false; treeCore.renderOrder=1;
+world.add(treeCore);
+const glowMat=particleMaterial(.45,.55,false);
+const treeGlow=new THREE.Points(treeData.glowGeo,glowMat);
+treeGlow.frustumCulled=false; treeGlow.renderOrder=3;
+world.add(treeGlow);
 
 /* 装饰小球点簇：外表面红金白高光 */
 function buildOrnaments(n){
@@ -379,7 +333,7 @@ function buildOrnaments(n){
 }
 const ornMat=particleMaterial(.45,.7);
 const orn=new THREE.Points(buildOrnaments(qFull?36000:18000),ornMat);
-orn.frustumCulled=false; world.add(orn);
+orn.frustumCulled=false; orn.renderOrder=5; world.add(orn);
 
 /* ============ 红螺旋丝带：宽带面贴树表面，两端收进树内 ============ */
 function buildRibbon(){
@@ -392,7 +346,7 @@ function buildRibbon(){
     for(let side=0;side<2;side++){
       const dt=(side?1:-1)*halfW/TREE_H;
       const tt=clamp(t+dt,0,.97);
-      const rr=profile(tt)*.88+.01;                              // 收进枝尖内侧，缺枝处也不悬空
+      const rr=profile(tt)*.94+.01;                              // 收进枝尖内侧，缺枝处也不悬空
       const sink=(1-taper)*.16;                                  // 两端沉进树内
       pos.push(Math.cos(ang)*(rr-sink), Y_BOT+tt*TREE_H, Math.sin(ang)*(rr-sink));
       uv.push(u, side);
@@ -428,7 +382,7 @@ const ribbonMat=new THREE.ShaderMaterial({
     }`
 });
 const ribbon=new THREE.Mesh(buildRibbon(), ribbonMat);
-world.add(ribbon);
+ribbon.renderOrder=4; world.add(ribbon);
 
 /* ============ 树顶金星 + 光晕 ============ */
 function starShape(R,ri){
@@ -481,7 +435,7 @@ const haloMat=new THREE.ShaderMaterial({
       gl_FragColor=vec4(c*uOpacity,1.);
     }`
 });
-const halo=new THREE.Mesh(new THREE.CircleGeometry(1.6,72),haloMat);
+const halo=new THREE.Mesh(new THREE.CircleGeometry(1.28,72),haloMat);
 halo.rotation.x=-Math.PI/2; halo.position.y=Y_BOT-.03;
 world.add(halo);
 
@@ -619,14 +573,16 @@ function resize(){
   renderer.setSize(w,h); composer.setSize(w,h);
   camera.aspect=w/h;
   const halfH=Math.tan(THREE.MathUtils.degToRad(camera.fov/2));
-  const base=camera.aspect>1.2?6.1:7.4;   /* 横屏树放大居中 */
-  camera.position.z=clamp(Math.max(base,1.55/(halfH*camera.aspect)),base,11.5);
-  camera.position.y=camera.aspect>1.2?.05:.15;
-  camera.lookAt(0,-.02,0);
+  /* 树总高约3.7（底-1.55到星1.9）：竖屏占高75%，同时宽度不裁切 */
+  const visH=3.7/(camera.aspect<1?.75:.88);
+  const visW=2.2/.94;
+  camera.position.z=Math.max(visH,visW/camera.aspect)/(2*halfH);
+  camera.position.y=.18;
+  camera.lookAt(0,.14,0);
   camera.updateProjectionMatrix();
   bgMat.uniforms.uAspect.value=w/h;
   const scale=h/900;
-  [treeMat,ornMat,snowMat].forEach(m=>m.uniforms.uScale.value=scale);
+  [coreMat,glowMat,ornMat,snowMat].forEach(m=>m.uniforms.uScale.value=scale);
   fireworks.forEach(f=>f.mat.uniforms.uScale.value=scale);
 }
 addEventListener('resize',resize); resize();
@@ -642,7 +598,8 @@ function frame(now){
     if(tierTimer>2.5){ tierTimer=0;
       if(fpsEMA<42&&tier<3){ tier++; drawFrac=TIERS[tier]; goodStreak=0; }
       else if(fpsEMA>57&&tier>0&&++goodStreak>=3){ tier--; drawFrac=TIERS[tier]; goodStreak=0; }
-      treeData.geo.setDrawRange(0,Math.floor(treeData.count*drawFrac));
+      treeData.coreGeo.setDrawRange(0,Math.floor(treeData.coreCount*drawFrac));
+      treeData.glowGeo.setDrawRange(0,Math.floor(treeData.glowCount*drawFrac));
     } }
   if(!paused&&frozen===null){ simTime+=dt; elapsed+=dt; }
   const t=frozen!==null?frozen:((simTime%LOOP)+LOOP)%LOOP;
@@ -650,34 +607,34 @@ function frame(now){
   world.rotation.y=rot+Math.sin(elapsed*.3)*.04;
   world.rotation.x=tilt;
 
-  const assemble=smooth(3.9,6.8,t);
+  const assemble=smooth(2.8,5.4,t);
   const globe=smooth(0,.9,t)*(1-smooth(26.2,27.6,t));
   const core=(1-smooth(3.2,6.2,t))*(.72+.28*Math.sin(elapsed*2.4))*smooth(0,1.2,t);
   bgMat.uniforms.uTime.value=elapsed;
   bgMat.uniforms.uCore.value=core;
   bgMat.uniforms.uDim.value=globe;
-  [treeMat,ornMat].forEach(m=>{
+  [coreMat,glowMat,ornMat].forEach(m=>{
     m.uniforms.uTime.value=elapsed;
     m.uniforms.uAssemble.value=assemble;
     m.uniforms.uOpacity.value=globe;
   });
-  ribbonMat.uniforms.uReveal.value=smooth(8.7,11.5,t);
+  ribbonMat.uniforms.uReveal.value=smooth(6.2,8.8,t);
   ribbonMat.uniforms.uTime.value=elapsed;
   ribbonMat.uniforms.uOpacity.value=globe;
-  const starOn=smooth(6.2,8,t);
+  const starOn=smooth(4.9,6.4,t);
   starGroup.scale.setScalar(.2+.8*starOn);
   starGroup.quaternion.copy(camera.quaternion);   /* 始终正对相机 */
   starGlow.material.opacity=globe*(.22+.5*starOn)*(.9+.1*Math.sin(elapsed*2.2));
   starMesh.material.color.setHSL(.105,.82,.42+.14*starOn);
   haloMat.uniforms.uTime.value=elapsed;
-  haloMat.uniforms.uOpacity.value=globe*smooth(5.5,8,t);
+  haloMat.uniforms.uOpacity.value=globe*smooth(4.4,6.2,t);
   snowMat.uniforms.uTime.value=elapsed;
   snowMat.uniforms.uOpacity.value=smooth(4.6,7.6,t)*(1-smooth(25.4,26.8,t))*globe*.85;
   fireworks.forEach(f=>{
     f.mat.uniforms.uAge.value=t-f.t;
     f.mat.uniforms.uOpacity.value=globe*.5;   /* 烟花不抢主体 */
   });
-  merry.style.opacity=(smooth(9.7,11.3,t)*(1-smooth(24.2,25.4,t))).toFixed(3);
+  merry.style.opacity=(smooth(7.6,9.2,t)*(1-smooth(24.2,25.4,t))).toFixed(3);
   composer.render();
 }
 requestAnimationFrame(n=>{prev=n;frame(n);});
