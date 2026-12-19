@@ -44,19 +44,22 @@ curves.forEach((c,id)=>{const inv=arcTable(h=>mainPointJS(c,h),256);
 function dataTex(data,w,h){const t=new THREE.DataTexture(data,w,h,THREE.RGBAFormat,THREE.FloatType);
  t.minFilter=t.magFilter=THREE.NearestFilter;t.needsUpdate=true;return t;}
 const arcMainTex=dataTex(arcMainData,257,9);
-// secondary curves (Stage B): 240 total = 190 main-to-main links + 50 branches off a link.
-// Height strata by anchor h (0=bottom,1=top): 70% mid-lower h .04-.42, 22% h .42-.68,
-// 8% upper h .68-.90 (light top). Anchors on DIFFERENT main curves; |dh|>=.05 and
-// |dy|/chord>.18 rejects near-horizontal ring-like links. Control point offset radial
-// (in/out, depth) + tangential + vertical, scaled by chord -> varied length/bend/depth,
-// local crossings, not coplanar, no grid. Width .45-1.15px << main B width, bright .14-.50.
-const NSEC=240,NBRANCH=50,secs=[];
+// secondary curves (Stage B fix): 300 total = 250 main-to-main links + 50 branches.
+// First 190 links keep original strata (70% h .04-.42, 22% .42-.68, 8% .68-.90 light
+// top); +60 mid-gap links anchored h .30-.62 fill the sparse middle band only.
+// Anchors on DIFFERENT main curves; |dh|>=.05 and |dy|/chord>.18 rejects near-
+// horizontal ring-like links. Control offset radial+tangential+vertical by chord ->
+// varied length/bend/depth, crossings, not coplanar, no grid, internal留白 kept.
+// Readability fix: link width 1.1-1.9px / branch .8-1.3px (still << main B ~3.4-6px),
+// bright link ~.34-.83 / branch ~.27-.66 (main .86-1.24), alpha floor raised below.
+const NSEC=300,NBRANCH=50,secs=[];
 function uForH(id,h){let lo=0,hi=256;while(lo<hi){const m=(lo+hi)>>1;
   if(arcMainData[(id*257+m)*4]<h)lo=m+1;else hi=m;}return lo/256;}
 function mainAnchor(id,h){return mainPointJS(curves[id],h);}
 function bezJS(s,t){const w=1-t;return s.P0.clone().multiplyScalar(w*w)
  .add(s.C.clone().multiplyScalar(2*t*w)).add(s.P2.clone().multiplyScalar(t*t));}
-function sampleH(){const r=rng();return r<.70?.04+rng()*.38:r<.92?.42+rng()*.26:.68+rng()*.22;}
+function sampleH(i){if(i>=190&&i<250)return .30+rng()*.32; // mid-gap supplement h .30-.62
+ const r=rng();return r<.70?.04+rng()*.38:r<.92?.42+rng()*.26:.68+rng()*.22;}
 for(let i=0;i<NSEC;i++){
  const branch=i>=NSEC-NBRANCH;
  let P0,P2,hA,hB,best=null;
@@ -67,7 +70,7 @@ for(let i=0;i<NSEC;i++){
    b=Math.floor(rng()*9);hB=Math.min(.96,Math.max(.03,hA+(rng()<.5?-1:1)*(.05+rng()*.17)));
    P2=mainAnchor(b,hB);
   }else{a=Math.floor(rng()*9);b=Math.floor(rng()*9);if(b===a)b=(b+1)%9;
-   hA=sampleH();const dh=(rng()<.5?-1:1)*(.05+(rng()<.7?rng()*.17:.17+rng()*.15));
+   hA=sampleH(i);const dh=(rng()<.5?-1:1)*(.05+(rng()<.7?rng()*.17:.17+rng()*.15));
    hB=Math.min(.96,Math.max(.03,hA+dh));P0=mainAnchor(a,hA);P2=mainAnchor(b,hB);}
   const chord=P0.distanceTo(P2),slope=Math.abs(P2.y-P0.y)/Math.max(chord,1e-4);
   const score=(chord>=.28&&chord<=1.0&&slope>.18)?1:0;
@@ -85,8 +88,8 @@ for(let i=0;i<NSEC;i++){
   .add(new THREE.Vector3(0,(rng()-.5)*.34*chord,0));
  const hMid=(hA+hB)/2;
  secs.push({P0,C,P2,branch,hMid,chord,phase:rng(),persist:rng()<.35,
-  width:branch?.45+rng()*.4:.6+rng()*.55,
-  bright:(.2+rng()*.3)*(1.05-.35*hMid)});}
+  width:branch?.8+rng()*.5:1.1+rng()*.8,
+  bright:(branch?.34+rng()*.28:.42+rng()*.36)*(1.08-.30*hMid)});}
 window.__TREE_STATS={nsec:NSEC,branches:NBRANCH,
  midLower:secs.filter(s=>s.hMid<.45).length,upper:secs.filter(s=>s.hMid>=.7).length,
  chordMin:Math.min(...secs.map(s=>s.chord)),chordMax:Math.max(...secs.map(s=>s.chord))};
@@ -190,14 +193,14 @@ void main(){int id=int(aId+0.5);
  float widthPx;
  #ifdef SECONDARY
   float hash=fract(sin(float(id)*12.9898)*43758.5453);
-  widthPx=texelFetch(uSecCtrl,ivec2(0,id),0).w;      // .45-1.15px, finer than main
-  vBright=texelFetch(uSecCtrl,ivec2(1,id),0).w;      // .14-.50, dimmer than main
+  widthPx=texelFetch(uSecCtrl,ivec2(0,id),0).w;      // .8-1.9px, still finer than main B
+  vBright=texelFetch(uSecCtrl,ivec2(1,id),0).w;      // ~.27-.83, dimmer than main
   float pw=texelFetch(uSecCtrl,ivec2(2,id),0).w;     // phase + 2 if persistent
   float cyc=fract(uTime/(6.0+hash*7.0)+fract(pw));
   float fade=smoothstep(0.,.18,cyc)*(1.-smoothstep(.72,1.,cyc));
-  float life=mix(fade,0.65+0.35*fade,step(2.,pw));   // 35% persist, rest appear/vanish
+  float life=mix(0.38+0.62*fade,0.82+0.18*fade,step(2.,pw)); // floor raised: readable, still appear/vanish
   float reveal=smoothstep(3.6,6.0,uGatherTime);
-  vAlpha=life*reveal*(0.55+0.45*hash);
+  vAlpha=life*reveal*(0.85+0.35*hash);
  #else
   widthPx=uCurveB[id].z*(0.85+0.3*sin(aU*21.+uCurveB[id].y*4.))*uMainWidthScale; // Stage A test scale; secondary width unchanged
   vBright=uCurveB[id].w;
@@ -214,8 +217,13 @@ const RIBBON_FRAG=COMMON+`
 varying float vSide,vU,vBright,vAlpha;
 void main(){float core=pow(max(1.-abs(vSide),0.),1.6);
  float glow=0.55+0.9*pow(0.5+0.5*sin(6.2831853*(vU*3.0-uTime*0.07)+vBright*9.),4.);
+ #ifdef SECONDARY
+ float a=vAlpha*(0.16+0.72*core); // secondary readability, core still soft-edged
+ vec3 col=treeColor(clamp(vBright,0.,1.))*vBright*glow*(0.30+0.85*core)*1.3;
+ #else
  float a=vAlpha*(0.10+0.55*core);
  vec3 col=treeColor(clamp(vBright,0.,1.))*vBright*glow*(0.22+0.75*core);
+ #endif
  gl_FragColor=vec4(col,a);}`;
 function ribbonMat(sec){return new THREE.ShaderMaterial({uniforms,transparent:true,
  depthTest:true,depthWrite:false,blending:THREE.AdditiveBlending,side:THREE.DoubleSide,
@@ -362,7 +370,7 @@ function frame(now){requestAnimationFrame(frame);
     document.getElementById('info').textContent=n+'粒子(自动降级)';}}}
  else slowTime=Math.max(0,slowTime-dt);
  if(now-fpsShown>1000){fpsShown=now;
-  document.getElementById('hud').textContent='V1.2-B sec240 width='+widthSel.value+'×'+uniforms.uMainWidthScale.value.toFixed(1)+' · '+Math.round(fpsEMA)+'fps · DPR'+renderer.getPixelRatio().toFixed(2)+' · '+renderer.domElement.width+'×'+renderer.domElement.height+' · 拖动旋转';}
+  document.getElementById('hud').textContent='V1.2-Bfix sec300 width='+widthSel.value+'×'+uniforms.uMainWidthScale.value.toFixed(1)+' · '+Math.round(fpsEMA)+'fps · DPR'+renderer.getPixelRatio().toFixed(2)+' · '+renderer.domElement.width+'×'+renderer.domElement.height+' · 拖动旋转';}
  uniforms.uViewportH.value=innerHeight;uniforms.uPixelRatio.value=renderer.getPixelRatio();
  camera.position.set(dist*Math.sin(pol)*Math.sin(az),dist*Math.cos(pol),dist*Math.sin(pol)*Math.cos(az));
  camera.lookAt(0,0,0);if(bloomOn)composer.render();else renderer.render(scene,camera);}
