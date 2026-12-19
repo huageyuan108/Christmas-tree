@@ -149,25 +149,35 @@ function bez(p0,p1,p2,p3,s,out){
 }
 function makeBranches(){
   const branches=[];   /* {p0,p1,p2,p3,len,tier,main} */
-  const TIERS=30;
+  const TIERS=22;                                      /* 层数少→每层裙边台阶明显 */
   let golden=0;
+  /* 扇区空隙：预选整簇缺失的角度扇区（按层错开），留真空隙 */
+  const gapSectors=[];
+  for(let g=0;g<26;g++) gapSectors.push({a:rnd()*TAU,w:.28+rnd()*.5,t0:rnd(),th:.14+rnd()*.2});
+  const inGap=(ang,t)=>gapSectors.some(g=>{
+    let d=Math.abs(((ang-g.a)%TAU+TAU)%TAU); if(d>Math.PI)d=TAU-d;
+    return d<g.w/2 && Math.abs(t-g.t0)<g.th/2; });
   for(let ti=0;ti<TIERS;ti++){
     const tBase=ti/(TIERS-1);
-    const t=clamp(.015+Math.pow(tBase,.92)*.955+(rnd()-.5)*.022,0,.985);
+    const t=clamp(.01+Math.pow(tBase,.94)*.96+(rnd()-.5)*.008,0,.985);
     const y0=Y_BOT+t*TREE_H;
-    const nBranch=5+((rnd()*5)|0);                    /* 每层5-9枝，不齐 */
+    /* 层间半径阶梯：包络按层量化，下层明显宽于上层形成裙边台阶 */
+    const tierEnv=envelope(Math.floor(tBase*11)/11)*(1.06-tBase*.04);
+    const nBranch=7+((rnd()*6)|0);                    /* 每层7-12枝 */
     golden+=2.39996*(.7+rnd()*.6);
     for(let bi=0;bi<nBranch;bi++){
-      if(rnd()<.12) continue;                          /* 随机缺枝 → 空隙 */
-      const ang=golden+bi*TAU/nBranch+(rnd()-.5)*.55;
+      if(rnd()<.16) continue;                          /* 随机缺枝 → 空隙 */
+      const ang=golden+bi*TAU/nBranch+(rnd()-.5)*.4;
+      if(inGap(ang,t)) continue;                       /* 整扇区缺失 */
       const dx=Math.cos(ang),dz=Math.sin(ang);
-      const len=envelope(t)*(.55+rnd()*.5);            /* 枝长参差 .55~1.05 倍 */
-      const droop=(.10+rnd()*.30)*(1-t*.55);           /* 垂度随机，下层更垂 */
+      /* 枝长方差拉大 .45~1.25 倍包络：长枝尖冲出形成锯齿，短枝留凹口 */
+      const len=tierEnv*(.45+Math.pow(rnd(),1.4)*.68); /* 上限1.13倍包络，底裙不再横刺出画面 */
+      const droop=(.22+rnd()*.42)*(1-t*.5);            /* 强下垂，梢在轮廓外垂挂尖角 */
       const lift=(rnd()-.35)*.10;
       const p0=[dx*.03,y0,dz*.03];
       const p1=[dx*len*.38,y0+len*.10+lift,dz*len*.38];
       const p2=[dx*len*.74,y0-len*droop*.55,dz*len*.74];
-      const p3=[dx*len,y0-len*droop+len*.07,dz*len];   /* 梢部微上扬 */
+      const p3=[dx*len,y0-len*droop-len*.05,dz*len];   /* 梢部下垂尖角，不上扬 */
       branches.push({p0,p1,p2,p3,len,t,main:true,ang});
       /* 次级枝：沿主枝左右交替分叉 */
       const nSub=4+((rnd()*4)|0);
@@ -176,7 +186,7 @@ function makeBranches(){
         const base=bez(p0,p1,p2,p3,s,[0,0,0]);
         const side=(si%2?1:-1)*(0.45+rnd()*.55);
         const sa=ang+side, sdx=Math.cos(sa),sdz=Math.sin(sa);
-        const slen=len*(.42-.30*s)*(.7+rnd()*.6);
+        const slen=len*(.5-.32*s)*(.55+rnd()*.95);
         if(slen<.03) continue;
         const sdroop=droop*(.7+rnd()*.7);
         branches.push({
@@ -189,9 +199,9 @@ function makeBranches(){
     }
   }
   /* 树尖：几条短枝向上收束成参差尖端，非光滑锥尖 */
-  for(let i=0;i<14;i++){
+  for(let i=0;i<24;i++){
     const ang=rnd()*TAU,dx=Math.cos(ang),dz=Math.sin(ang);
-    const y0=Y_TOP-.34+rnd()*.16, len=.05+rnd()*.13;
+    const y0=Y_TOP-.38+rnd()*.18, len=.04+rnd()*.11;
     branches.push({p0:[0,y0,0],p1:[dx*len*.4,y0+.09,dz*len*.4],
       p2:[dx*len*.8,y0+.16,dz*len*.8],p3:[dx*len,y0+.20+rnd()*.1,dz*len],
       len:.3,t:.97,main:false,ang});
@@ -201,7 +211,7 @@ function makeBranches(){
 const BRANCHES=makeBranches();
 /* 按枝长加权抽枝（累积表） */
 const branchCum=[]; let branchTotal=0;
-for(const b of BRANCHES){ branchTotal+=b.len*(b.main?1.25:1); branchCum.push(branchTotal); }
+for(const b of BRANCHES){ branchTotal+=b.len*(b.main?1.25:1)*(1+1.3*b.t*b.t); branchCum.push(branchTotal); } /* 上部枝短，给顶部多分粒子防稀疏断层 */
 function pickBranch(){
   const r=rnd()*branchTotal; let lo=0,hi=branchCum.length-1;
   while(lo<hi){ const mid=(lo+hi)>>1; if(branchCum[mid]<r) lo=mid+1; else hi=mid; }
@@ -212,13 +222,16 @@ function buildTree(n){
         col=new Float32Array(n*3), size=new Float32Array(n), seed=new Float32Array(n);
   const bp=[0,0,0];
   const bins=Array.from({length:12},()=>({n:0,maxR:0,sumR:0}));
+  const sectorCount=new Array(36).fill(0);
+  const gridCount=new Array(12*36).fill(0);
   for(let placed=0;placed<n;placed++){
     const b=pickBranch();
-    /* 沿枝分布：中段密、梢部仍有毛边，根部稀 */
-    const s=Math.pow(rnd(),.78);
+    /* 强聚簇：粒子吸附到枝上几个簇心，枝心密、簇间空，不要均匀撒 */
+    const clusterC=.18+.72*Math.floor(rnd()*4)/3;
+    const s=clamp(clusterC+gauss()*.085,0,1);
     bez(b.p0,b.p1,b.p2,b.p3,s,bp);
     /* 针叶簇偏移：垂直枝向散布，近梢收窄，下垂挂 */
-    const spread=(.018+.075*Math.sin(Math.PI*Math.min(s*1.12,1)))*(0.55+0.45*(1-b.t));
+    const spread=(.012+.05*Math.sin(Math.PI*Math.min(s*1.12,1)))*(0.5+0.5*(1-b.t));
     const tx=-Math.sin(b.ang),tz=Math.cos(b.ang);
     const along=gauss()*spread*1.7, out=gauss()*spread*.8;
     const hang=Math.abs(gauss())*spread*1.15;          /* 针叶下垂 */
@@ -226,22 +239,27 @@ function buildTree(n){
     let z=bp[2]+tz*along+Math.sin(b.ang)*out;
     let y=bp[1]-hang+gauss()*spread*.45;
     y=clamp(y,Y_BOT-.06,Y_TOP+.05);
+    const rCap=envelope(b.t)*1.18+.03, rNow=Math.hypot(x,z);
+    if(rNow>rCap){ x*=rCap/rNow; z*=rCap/rNow; }   /* 枝尖可冲出包络但不失控溢出画面 */
     const i3=placed*3;
     pos[i3]=x; pos[i3+1]=y; pos[i3+2]=z;
     const rr=Math.hypot(x,z), radial=rr/Math.max(envelope(b.t),.02);
     const bin=clamp(((y-Y_BOT)/TREE_H*12)|0,0,11);
     bins[bin].n++; bins[bin].sumR+=rr; if(rr>bins[bin].maxR)bins[bin].maxR=rr;
+    const sec=clamp((((Math.atan2(z,x)+Math.PI)/TAU)*36)|0,0,35);
+    if(rr>envelope(b.t)*.55) sectorCount[sec]++;
+    gridCount[bin*36+sec]++;
     /* 颜色：近干/枝根暗玫瑰金 → 枝中暖金 → 梢部香槟/暖白 */
     const roll=rnd(); let cr,cg,cb,v;
     const tip=s;                                        /* 沿枝位置决定明暗 */
-    if(roll<.015){ v=.2+.22*rnd(); cr=1;cg=.22;cb=.14; }
-    else if(tip<.3){ v=.07+.11*rnd(); cr=1;cg=.55;cb=.3; }
-    else if(tip<.68){ v=.14+.22*rnd(); cr=1;cg=.71;cb=.33; }
-    else if(roll>.88){ v=.28+.36*rnd(); cr=1;cg=.92;cb=.72; }
-    else{ v=.2+.3*rnd(); cr=1;cg=.8;cb=.42; }
+    if(roll<.015){ v=.3+.3*rnd(); cr=1;cg=.22;cb=.14; }
+    else if(tip<.3){ v=.16+.2*rnd(); cr=.95;cg=.54;cb=.2; }    /* 内层暗金不透底（去粉） */
+    else if(tip<.68){ v=.26+.36*rnd(); cr=1;cg=.7;cb=.26; }    /* 深金 */
+    else if(roll>.88){ v=.5+.55*rnd(); cr=1;cg=.94;cb=.76; }   /* 外层暖白亮点 */
+    else{ v=.38+.5*rnd(); cr=1;cg=.82;cb=.44; }                /* 香槟金 */
     if(b.t<.18) v*=1.12;
     col[i3]=cr*v; col[i3+1]=cg*v; col[i3+2]=cb*v;
-    size[placed]= rnd()<.05 ? 2.2+1.8*rnd() : .9+1.5*Math.pow(rnd(),1.5);
+    size[placed]= rnd()<.06 ? 2.8+2.2*rnd() : 1.3+2.0*Math.pow(rnd(),1.3);
     seed[placed]=rnd();
     const arm=(rnd()*3)|0, rr2=.08+1.55*Math.pow(rnd(),.9);
     const th=arm*TAU/3+rr2*3.6+(rnd()-.5)*.8;
@@ -251,10 +269,21 @@ function buildTree(n){
   const maxRs=bins.map(b=>+b.maxR.toFixed(3));
   const diffs=maxRs.slice(1).map((v,i)=>Math.abs(v-maxRs[i]));
   window.__treeStats={branches:BRANCHES.length,
+    adjacentMaxRadiusDiff:+Math.max(...diffs).toFixed(3),
+    meanAdjacentDiff:+(diffs.reduce((a,c)=>a+c,0)/diffs.length).toFixed(3),
     mainBranches:BRANCHES.filter(b=>b.main).length,
     bins:bins.map(b=>({n:b.n,maxR:+b.maxR.toFixed(3),avgR:+(b.sumR/Math.max(b.n,1)).toFixed(3)})),
     maxRadiusJitter:+(diffs.reduce((a,c)=>a+c,0)/diffs.length).toFixed(3)};
+  const maxSec=Math.max(...sectorCount);
+  window.__treeStats.sectorGapRate=+(sectorCount.filter(c=>c<maxSec*.18).length/36).toFixed(3);
+  /* 高度×扇区网格空隙率：每行以该行最大值18%为阈值，低占用格占比=真空隙 */
+  let gapCells=0;
+  for(let rI=0;rI<12;rI++){ const row=gridCount.slice(rI*36,rI*36+36);
+    const mx=Math.max(...row); gapCells+=row.filter(c=>c<mx*.18).length; }
+  window.__treeStats.gridGapRate=+(gapCells/(12*36)).toFixed(3);
+  window.__treeStats.sectorCounts=sectorCount;
   console.table(window.__treeStats.bins);
+  console.log('treeStats',JSON.stringify(window.__treeStats));
   const g=new THREE.BufferGeometry();
   g.setAttribute('position',new THREE.BufferAttribute(pos,3));
   g.setAttribute('aStart',new THREE.BufferAttribute(start,3));
@@ -359,11 +388,11 @@ function buildRibbon(){
     const u=i/SEG;
     const t=.03+u*.86, ang=.55+u*3.4*TAU;
     const taper=Math.pow(Math.sin(Math.PI*clamp(u,0,1)),.6);   // 两端收窄
-    const halfW=.055*taper+.004;                                 // 带面半宽（沿树高方向）
+    const halfW=.027*taper+.002;  /* 减细一半 */                                 // 带面半宽（沿树高方向）
     for(let side=0;side<2;side++){
       const dt=(side?1:-1)*halfW/TREE_H;
       const tt=clamp(t+dt,0,.97);
-      const rr=profile(tt)*1.005+.012;                           // 贴表面，不外冲
+      const rr=profile(tt)*.88+.01;                              // 收进枝尖内侧，缺枝处也不悬空
       const sink=(1-taper)*.16;                                  // 两端沉进树内
       pos.push(Math.cos(ang)*(rr-sink), Y_BOT+tt*TREE_H, Math.sin(ang)*(rr-sink));
       uv.push(u, side);
@@ -388,14 +417,14 @@ const ribbonMat=new THREE.ShaderMaterial({
     void main(){
       if(vUv.x>uReveal) discard;
       float edge=smoothstep(0.,.3,vUv.y)*smoothstep(1.,.7,vUv.y);
-      vec3 base=mix(vec3(.3,.02,.035),vec3(.62,.09,.08),edge);   // 降饱和降亮
+      vec3 base=mix(vec3(.24,.07,.07),vec3(.42,.13,.12),edge);   // 降饱和降亮退装饰
       float shade=.55+.45*abs(normalize(vN).z);
       float sheen=.9+.12*sin(uTime*2.+vUv.x*160.);
       vec3 c=base*shade*sheen + vec3(.5,.18,.1)*pow(edge,3.)*.25;
       float head=smoothstep(uReveal-.03,uReveal,vUv.x)*step(uReveal,.995);
       c+=vec3(.7,.35,.18)*head*.7;
       float endFade=smoothstep(0.,.04,vUv.x)*smoothstep(1.,.96,vUv.x);
-      gl_FragColor=vec4(c,uOpacity*endFade);
+      gl_FragColor=vec4(c,uOpacity*endFade*.62);  /* 加透明 */
     }`
 });
 const ribbon=new THREE.Mesh(buildRibbon(), ribbonMat);
@@ -430,7 +459,7 @@ const starGlow=new THREE.Sprite(new THREE.SpriteMaterial({
   transparent:true, depthWrite:false, blending:THREE.AdditiveBlending }));
 starGlow.scale.set(.85,.85,1);
 starGroup.add(starGlow);
-starGroup.position.set(0,Y_TOP+.16,0);
+starGroup.position.set(0,Y_TOP+.1,0);
 scene.add(starGroup);   /* 不随树旋转，每帧 billboard 朝向相机，侧面不变白条 */
 
 /* ============ 地面光环：椭圆光盘 + 粒子圈，清晰落地 ============ */
@@ -607,7 +636,7 @@ const merry=document.getElementById('merry');
 let prev=performance.now(),fpsEMA=60,tierTimer=0,goodStreak=0;
 function frame(now){
   requestAnimationFrame(frame);
-  const dt=Math.min(.05,(now-prev)/1000); prev=now;
+  const dt=Math.min(.5,(now-prev)/1000); prev=now;  /* 真实时间推进，低帧率不拖慢时序 */
   if(dt>0) fpsEMA=fpsEMA*.95+(1/dt)*.05;
   if(!qFull){ tierTimer+=dt;
     if(tierTimer>2.5){ tierTimer=0;
