@@ -1,0 +1,275 @@
+<!doctype html><html lang="zh"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>MAGIC CHRISTMAS V1.0 Tree Core</title>
+<style>html,body{margin:0;height:100%;background:#04060f;overflow:hidden;font-family:system-ui}
+#c{position:fixed;inset:0;touch-action:none}
+#ui{position:fixed;left:10px;right:10px;bottom:10px;color:#dfe9ff;font-size:13px;background:rgba(8,12,28,.55);padding:8px 10px;border-radius:12px;backdrop-filter:blur(6px)}
+#ui button{background:#1b2a52;color:#eaf1ff;border:1px solid #3a5296;border-radius:8px;padding:5px 9px;margin:2px}
+#ui label{margin:0 6px}input[type=range]{width:90px;vertical-align:middle}
+#hud{position:fixed;top:10px;left:12px;color:#aebfe8;font-size:12px}</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}</script>
+</head><body><canvas id="c"></canvas><div id="hud">V1.0 Tree Core · 9主丝+次级网 · 拖动旋转</div>
+<div id="ui">
+<button data-v="front">正面</button><button data-v="side">侧面</button><button data-v="oblique">斜角</button>
+<button id="replay">重播汇聚</button><button id="pause">暂停</button>
+<label>颜色 冰蓝→暖金<input id="color" type="range" min="0" max="1" step="0.01" value="0"></label>
+<label>粒子<input id="count" type="range" min="20000" max="80000" step="5000" value="70000"></label>
+<span id="info"></span></div>
+<script type="module">
+import * as THREE from 'three';
+const Q=new URLSearchParams(location.search);
+// seeded RNG
+let seed=20261219; const rng=()=>{seed|=0;seed=seed+0x6D2B79F5|0;let t=Math.imul(seed^seed>>>15,1|seed);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};
+const H=3.1,Y0=-1.55,RB=1.44;
+// 9 differentiated main curves: theta0,k,dir,Rscale,p,phase,widthPx,bright
+const layers=[[.62,.55],[.70,.62],[.78,.7],[.85,.78],[.90,.85],[.95,.92],[1.0,1.0],[1.05,1.05],[.88,.8]];
+const curves=layers.map((L,i)=>({theta0:i*2.39996+(rng()-.5)*.7,k:3.6+rng()*2.6,dir:(i===2||i===6)?-1:1,
+ R:L[0],p:.8+rng()*.22,phase:rng()*6.283,width:1.6+L[1]*1.6,bright:.45+L[1]*.75,
+ aTh:.03+rng()*.05,nu:.04+rng()*.07}));
+function mainPointJS(c,h,t=0){const r=RB*Math.pow(1-h,c.p)*c.R+.02;
+ const th=c.theta0+2*Math.PI*c.k*h*c.dir + c.aTh*Math.sin(h*9+c.phase+t*c.nu*6.283);
+ return new THREE.Vector3(r*Math.cos(th),Y0+H*h+.02*Math.sin(h*11+c.phase*2),r*Math.sin(th));}
+// arc-length tables: u(arc) -> h, main 257x9, secondary 65xN
+function arcTable(pointFn,n){const pts=[],cum=[0];for(let i=0;i<=n;i++)pts.push(pointFn(i/n));
+ for(let i=1;i<=n;i++)cum.push(cum[i-1]+pts[i].distanceTo(pts[i-1]));
+ const total=cum[n],inv=new Float32Array(n+1);let j=0;
+ for(let i=0;i<=n;i++){const d=total*i/n;while(j<n&&cum[j+1]<d)j++;
+  const seg=cum[j+1]-cum[j]||1;inv[i]=(j+Math.min(1,(d-cum[j])/seg))/n;}return inv;}
+const arcMainData=new Float32Array(257*9*4);
+curves.forEach((c,id)=>{const inv=arcTable(h=>mainPointJS(c,h),256);
+ for(let i=0;i<=256;i++)arcMainData[(id*257+i)*4]=inv[i];});
+function dataTex(data,w,h){const t=new THREE.DataTexture(data,w,h,THREE.RGBAFormat,THREE.FloatType);
+ t.minFilter=t.magFilter=THREE.NearestFilter;t.needsUpdate=true;return t;}
+const arcMainTex=dataTex(arcMainData,257,9);
+// secondary curves: anchors on main curves (arc u), quadratic bezier to neighbour
+const NSEC=110,secs=[];
+for(let i=0;i<NSEC;i++){const a=Math.floor(rng()*9);let b=Math.floor(rng()*9);if(b===a)b=(b+1)%9;
+ const ua=.08+rng()*.8, ub=Math.min(.97,Math.max(.03,ua+(rng()-.5)*.22));
+ const invA=arcTable(h=>mainPointJS(curves[a],h),64),invB=arcTable(h=>mainPointJS(curves[b],h),64);
+ const hA=invA[Math.round(ua*64)],hB=invB[Math.round(ub*64)];
+ const P0=mainPointJS(curves[a],hA),P2=mainPointJS(curves[b],hB);
+ const mid=P0.clone().add(P2).multiplyScalar(.5);
+ const radial=new THREE.Vector3(mid.x,0,mid.z).normalize();
+ const C=mid.add(radial.multiplyScalar((rng()-.35)*.35)).add(new THREE.Vector3(0,(rng()-.5)*.18,0));
+ secs.push({P0,C,P2,phase:rng(),life:5+rng()*7,bright:.3+rng()*.35});}
+const secCtrlData=new Float32Array(3*NSEC*4),arcSecData=new Float32Array(65*NSEC*4);
+secs.forEach((s,id)=>{[s.P0,s.C,s.P2].forEach((p,col)=>{const o=(id*3+col)*4;
+  secCtrlData[o]=p.x;secCtrlData[o+1]=p.y;secCtrlData[o+2]=p.z;secCtrlData[o+3]=1;});
+ const inv=arcTable(u=>{const a=s.P0.clone().multiplyScalar((1-u)*(1-u)),
+  b=s.C.clone().multiplyScalar(2*u*(1-u)),c=s.P2.clone().multiplyScalar(u*u);return a.add(b).add(c);},64);
+ for(let i=0;i<=64;i++)arcSecData[(id*65+i)*4]=inv[i];});
+const secCtrlTex=dataTex(secCtrlData,3,NSEC),arcSecTex=dataTex(arcSecData,65,NSEC);
+
+const renderer=new THREE.WebGLRenderer({canvas:document.getElementById('c'),antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,1.75));
+const scene=new THREE.Scene();scene.background=new THREE.Color(0x04060f);
+const camera=new THREE.PerspectiveCamera(46,1,.1,50);
+let az=0,pol=1.45,dist=6.4;
+const views={front:[0,1.5],side:[Math.PI/2,1.5],oblique:[.75,1.32]};
+if(views[Q.get('view')]){az=views[Q.get('view')][0];pol=views[Q.get('view')][1];}
+function resize(){renderer.setSize(innerWidth,innerHeight);camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();}
+addEventListener('resize',resize);resize();
+
+const uniforms={uTime:{value:0},uGatherTime:{value:Q.get('gather')==='done'?99:0},
+ uColorMix:{value:parseFloat(Q.get('color')||0)},uPixelRatio:{value:renderer.getPixelRatio()},
+ uViewportH:{value:innerHeight},uTanHalfFov:{value:Math.tan(camera.fov*Math.PI/360)},
+ uArcMain:{value:arcMainTex},uSecCtrl:{value:secCtrlTex},uArcSec:{value:arcSecTex},
+ uCurveA:{value:curves.map(c=>new THREE.Vector4(c.theta0,c.k,c.dir,c.R))},
+ uCurveB:{value:curves.map(c=>new THREE.Vector4(c.p,c.phase,c.width,c.bright))},
+ uCurveC:{value:curves.map(c=>new THREE.Vector4(c.aTh,c.nu,0,0))}};
+const COMMON=`
+uniform float uTime,uGatherTime,uColorMix,uPixelRatio,uViewportH,uTanHalfFov;
+uniform sampler2D uArcMain,uSecCtrl,uArcSec;
+uniform vec4 uCurveA[9];uniform vec4 uCurveB[9];uniform vec4 uCurveC[9];
+float arcInvMain(int id,float u){float x=clamp(u,0.,1.)*256.;int i=int(floor(x));
+ float a=texelFetch(uArcMain,ivec2(i,id),0).r;
+ float b=texelFetch(uArcMain,ivec2(min(i+1,256),id),0).r;return mix(a,b,x-float(i));}
+float arcInvSec(int id,float u){float x=clamp(u,0.,1.)*64.;int i=int(floor(x));
+ float a=texelFetch(uArcSec,ivec2(i,id),0).r;
+ float b=texelFetch(uArcSec,ivec2(min(i+1,64),id),0).r;return mix(a,b,x-float(i));}
+vec3 mainPointH(int id,float h,float t){vec4 A=uCurveA[id];vec4 B=uCurveB[id];vec4 Cc=uCurveC[id];
+ float r=${RB}*pow(max(1.-h,0.),B.x)*A.w+0.02;
+ float th=A.x+6.2831853*A.y*h*A.z + Cc.x*sin(h*9.+B.y+t*Cc.y*6.2831853)
+        + 0.06*sin(h*17.+B.y*3.+t*0.11);
+ float y=${Y0}+${H}*h+0.02*sin(h*11.+B.y*2.)+0.012*sin(h*23.+B.y+t*0.23);
+ float rr=r*(1.+0.035*sin(h*13.+B.y*5.+t*0.09));
+ return vec3(rr*cos(th),y,rr*sin(th));}
+// curvePoint: u is ALWAYS normalized arc length; arcInverse first (main & secondary alike)
+vec3 curvePointMain(int id,float u,float t){return mainPointH(id,arcInvMain(id,u),t);}
+vec3 curvePointSec(int id,float u){float s=arcInvSec(id,u);
+ vec3 P0=texelFetch(uSecCtrl,ivec2(0,id),0).xyz;
+ vec3 C =texelFetch(uSecCtrl,ivec2(1,id),0).xyz;
+ vec3 P2=texelFetch(uSecCtrl,ivec2(2,id),0).xyz;
+ return (1.-s)*(1.-s)*P0+2.*s*(1.-s)*C+s*s*P2;}
+vec3 iceColor(float v){return mix(vec3(.72,.84,1.),vec3(.96,.99,1.),v);}
+vec3 goldColor(float v){return mix(vec3(.85,.58,.26),vec3(1.,.86,.58),v);}
+vec3 treeColor(float v){return mix(iceColor(v),goldColor(v),uColorMix);}
+`;
+// ---- ribbon builder (screen-space strip, W recomputed per-frame from camera) ----
+function ribbonGeo(nCurves,segs){const n=nCurves*(segs+1)*2;
+ const pos=new Float32Array(n*3),aId=new Float32Array(n),aU=new Float32Array(n),aSide=new Float32Array(n);
+ const idx=[];let v=0;
+ for(let c=0;c<nCurves;c++)for(let i=0;i<=segs;i++)for(const s of[-1,1]){
+  aId[v]=c;aU[v]=i/segs;aSide[v]=s;v++;}
+ for(let c=0;c<nCurves;c++){const base=c*(segs+1)*2;
+  for(let i=0;i<segs;i++){const a=base+i*2;idx.push(a,a+1,a+2,a+1,a+3,a+2);}}
+ const g=new THREE.BufferGeometry();
+ g.setAttribute('position',new THREE.BufferAttribute(pos,3));
+ g.setAttribute('aId',new THREE.BufferAttribute(aId,1));
+ g.setAttribute('aU',new THREE.BufferAttribute(aU,1));
+ g.setAttribute('aSide',new THREE.BufferAttribute(aSide,1));
+ g.setIndex(idx);return g;}
+const RIBBON_VERT=COMMON+`
+attribute float aId,aU,aSide;
+varying float vSide,vU,vBright,vAlpha;
+vec3 centerAt(int id,float u,float t){
+ #ifdef SECONDARY
+  return curvePointSec(id,u);
+ #else
+  return curvePointMain(id,u,t);
+ #endif
+}
+void main(){int id=int(aId+0.5);
+ vec3 C=centerAt(id,aU,uTime);
+ float du=0.004;
+ vec3 T=normalize(centerAt(id,min(aU+du,1.),uTime)-centerAt(id,max(aU-du,0.),uTime)+vec3(1e-6));
+ vec3 V=normalize(cameraPosition-C);
+ vec3 Wraw=cross(T,V);float sinTV=length(Wraw);
+ vec3 upRef=abs(T.y)>0.92?vec3(1.,0.,0.):vec3(0.,1.,0.);
+ vec3 Wfb=normalize(cross(T,upRef)+vec3(1e-6));
+ float blend=1.-smoothstep(0.03,0.22,sinTV); // near-parallel: blend to fallback, no flip
+ vec3 W=normalize(Wraw+blend*0.35*Wfb+vec3(1e-7));
+ #ifdef SECONDARY
+  float widthPx=1.15; vBright=0.42;
+  float cyc=fract(uTime/9.0+float(id)*0.137);
+  float life=smoothstep(0.,.18,cyc)*(1.-smoothstep(.72,1.,cyc));
+  float reveal=smoothstep(4.2,6.5,uGatherTime);
+  vAlpha=life*reveal*0.75;
+ #else
+  widthPx=uCurveB[id].z*(0.85+0.3*sin(aU*21.+uCurveB[id].y*4.));
+  vBright=uCurveB[id].w;
+  float revealDelay=0.4+2.6*aU+0.35*sin(float(id)*2.7); // preset local progress, no GPU readback
+  vAlpha=smoothstep(revealDelay,revealDelay+2.2,uGatherTime);
+ #endif
+ float distC=length(cameraPosition-C);
+ float worldPerPixel=2.*distC*uTanHalfFov/(uViewportH*uPixelRatio);
+ vec3 P=C+W*(aSide*0.5*widthPx*uPixelRatio*worldPerPixel);
+ vSide=aSide;vU=aU;
+ gl_Position=projectionMatrix*viewMatrix*vec4(P,1.);}`;
+const RIBBON_FRAG=COMMON+`
+varying float vSide,vU,vBright,vAlpha;
+void main(){float core=pow(max(1.-abs(vSide),0.),1.6);
+ float glow=0.55+0.9*pow(0.5+0.5*sin(6.2831853*(vU*3.0-uTime*0.07)+vBright*9.),4.);
+ float a=vAlpha*(0.18+0.82*core);
+ vec3 col=treeColor(clamp(vBright,0.,1.))*vBright*glow*(0.35+1.15*core);
+ gl_FragColor=vec4(col,a);}`;
+function ribbonMat(sec){return new THREE.ShaderMaterial({uniforms,transparent:true,
+ depthTest:true,depthWrite:false,blending:THREE.AdditiveBlending,side:THREE.DoubleSide,
+ defines:sec?{SECONDARY:1}:{},vertexShader:RIBBON_VERT,fragmentShader:RIBBON_FRAG});}
+const mainRibbon=new THREE.Mesh(ribbonGeo(9,320),ribbonMat(false));mainRibbon.renderOrder=3;mainRibbon.frustumCulled=false;
+const secRibbon=new THREE.Mesh(ribbonGeo(NSEC,40),ribbonMat(true));secRibbon.renderOrder=2;secRibbon.frustumCulled=false;
+scene.add(secRibbon,mainRibbon);
+
+// ---- particles 70000 gl_Points ----
+const N=80000,TG=8;
+const pPos=new Float32Array(N*3),pP0=new Float32Array(N*3),pOff=new Float32Array(N*3);
+const pData=new Float32Array(N*4),pGather=new Float32Array(N*4); // class,curveId,targetU,phase | delay,dur,speed,size
+for(let i=0;i<N;i++){const r=rng();let cls,curveId,targetU;
+ if(r<.60){cls=0;curveId=Math.floor(rng()*9);targetU=Math.pow(rng(),.92);}
+ else if(r<.75){cls=1;curveId=Math.floor(rng()*NSEC);targetU=rng();}
+ else if(r<.90){cls=2;curveId=-1;targetU=rng();}
+ else if(r<.97){cls=3;curveId=Math.floor(rng()*9);targetU=rng();}
+ else{cls=4;curveId=Math.floor(rng()*9);targetU=rng();}
+ // start: shell around / below tree
+ const ang=rng()*6.283,rad=1.7+rng()*1.6;
+ pP0.set([rad*Math.cos(ang),-1.9+rng()*3.4,rad*Math.sin(ang)],i*3);
+ const sig=cls===2?0:.016+rng()*.03;
+ pOff.set([(rng()-.5)*2*sig,(rng()-.5)*2*sig,(rng()-.5)*2*sig],i*3);
+ pData.set([cls,curveId,targetU,rng()*6.283],i*4);
+ const delay=cls===2?0:(rng()*.45*TG),dur=(.35+rng()*.35)*TG;
+ pGather.set([delay,Math.min(dur,TG-delay),.7+rng()*.7,
+  cls===4?2.6+rng()*1.6:cls===3?1.8+rng():.9+rng()*1.3],i*4);}
+const pg=new THREE.BufferGeometry();
+pg.setAttribute('position',new THREE.BufferAttribute(pPos,3));
+pg.setAttribute('aP0',new THREE.BufferAttribute(pP0,3));
+pg.setAttribute('aOff',new THREE.BufferAttribute(pOff,3));
+pg.setAttribute('aData',new THREE.BufferAttribute(pData,4));
+pg.setAttribute('aGather',new THREE.BufferAttribute(pGather,4));
+pg.setDrawRange(0,70000);
+const PART_VERT=COMMON+`
+attribute vec3 aP0,aOff;attribute vec4 aData,aGather;
+varying vec3 vCol;varying float vAlpha;
+float easeIO(float x,float sp){x=clamp(x,0.,1.);float e=x*x*(3.-2.*x);
+ return pow(e,1.15/sp)* (sp>1.?1.:1.) ;}
+vec3 targetPoint(float cls,int id,float u,float t){
+ if(cls<0.5||cls>2.5) return curvePointMain(id,u,t);
+ return curvePointSec(id,u);}
+void main(){float cls=aData.x;int id=int(aData.y+0.5);float tu=aData.z;float phase=aData.w;
+ float delay=aGather.x,dur=aGather.y,spd=aGather.z;
+ float flowSpeed=cls>3.5?0.22:cls>2.5?0.008:cls>1.5?0.0:cls>0.5?0.03:0.022;
+ float arrival=delay+dur;
+ float elapsed=max(uGatherTime-arrival,0.);
+ float tau=0.55;
+ float flowDist=flowSpeed*(elapsed-tau*(1.-exp(-elapsed/tau))); // smooth accel from 0
+ float flowU=fract(tu+flowDist);
+ vec3 Pflow=cls>1.5&&cls<2.5?aP0:targetPoint(cls,id,flowU,uTime)+aOff;
+ float sRaw=clamp((uGatherTime-delay)/dur,0.,1.);
+ float s=easeIO(sRaw,spd);
+ vec3 P1=cls>1.5&&cls<2.5?aP0:targetPoint(cls,id,tu,uTime)+aOff;
+ vec3 dir=P1-aP0;vec3 perp=normalize(cross(dir,vec3(0.,1.,0.))+vec3(1e-5));
+ float swirl=sin(phase+s*6.2831853)*0.45*(1.-s)*s*4.*0.25;
+ vec3 C1=mix(aP0,P1,0.33)+perp*swirl+vec3(0.,0.35*sin(phase),0.);
+ vec3 C2=mix(aP0,P1,0.72)-perp*swirl*0.7+vec3(0.,0.18*cos(phase),0.);
+ float w=1.-s;
+ vec3 Pbez=w*w*w*aP0+3.*w*w*s*C1+3.*w*s*s*C2+s*s*s*P1;
+ float trans=smoothstep(arrival,arrival+0.6,uGatherTime);
+ vec3 P=mix(Pbez,Pflow,trans);
+ if(cls>1.5&&cls<2.5){P=aP0+0.06*vec3(sin(uTime*.21+phase),sin(uTime*.17+phase*2.),cos(uTime*.19+phase));}
+ else P+=0.006*vec3(sin(uTime*1.3+phase),cos(uTime*1.1+phase),sin(uTime*.9+phase*2.));
+ vec4 mv=viewMatrix*vec4(P,1.);
+ float tw=cls>2.5&&cls<3.5?pow(0.5+0.5*sin(uTime*(2.+fract(phase)*4.)+phase*7.),3.):1.;
+ float baseA=cls>3.5?1.:cls>2.5?.25+.75*tw:cls>1.5?.4:cls>0.5?.55:.85;
+ float gatherA=mix(0.25,1.,sRaw);
+ vAlpha=baseA*gatherA;
+ float v=fract(phase*0.37);
+ vCol=treeColor(v)*(cls>3.5?1.7:cls>2.5?1.25:cls>1.5?.55:.95);
+ float size=aGather.w*uPixelRatio*140./max(-mv.z,0.1)*0.055;
+ gl_PointSize=clamp(size,1.0,26.0*uPixelRatio);
+ gl_Position=projectionMatrix*mv;}`;
+const PART_FRAG=COMMON+`
+varying vec3 vCol;varying float vAlpha;
+void main(){vec2 d=gl_PointCoord-0.5;float r2=dot(d,d);
+ float a=smoothstep(0.25,0.02,r2)*vAlpha;
+ if(a<0.004)discard;
+ gl_FragColor=vec4(vCol*(0.7+0.9*smoothstep(0.08,0.0,r2)),a);}`;
+const points=new THREE.Points(pg,new THREE.ShaderMaterial({uniforms,transparent:true,
+ depthTest:true,depthWrite:false,blending:THREE.AdditiveBlending,
+ vertexShader:PART_VERT,fragmentShader:PART_FRAG}));
+points.renderOrder=4;points.frustumCulled=false;scene.add(points);
+
+// interaction
+let drag=false,lx=0,ly=0,paused=false,gatherStart=performance.now();
+const cv=document.getElementById('c');
+cv.addEventListener('pointerdown',e=>{drag=true;lx=e.clientX;ly=e.clientY;cv.setPointerCapture(e.pointerId);});
+cv.addEventListener('pointermove',e=>{if(!drag)return;az-=(e.clientX-lx)*.008;pol-=(e.clientY-ly)*.006;
+ pol=Math.max(.35,Math.min(2.6,pol));lx=e.clientX;ly=e.clientY;});
+cv.addEventListener('pointerup',()=>drag=false);
+cv.addEventListener('wheel',e=>{dist=Math.max(3.4,Math.min(11,dist+e.deltaY*.01));});
+document.querySelectorAll('[data-v]').forEach(b=>b.onclick=()=>{az=views[b.dataset.v][0];pol=views[b.dataset.v][1];});
+document.getElementById('replay').onclick=()=>{gatherStart=performance.now();};
+document.getElementById('pause').onclick=e=>{paused=!paused;e.target.textContent=paused?'继续':'暂停';};
+document.getElementById('color').oninput=e=>uniforms.uColorMix.value=+e.target.value;
+document.getElementById('count').oninput=e=>{pg.setDrawRange(0,+e.target.value);
+ document.getElementById('info').textContent=e.target.value+'粒子';};
+document.getElementById('info').textContent='70000粒子';
+let last=performance.now(),simT=0;
+function frame(now){requestAnimationFrame(frame);
+ const dt=Math.min(.05,(now-last)/1000);last=now;
+ if(!paused)simT+=dt;
+ uniforms.uTime.value=simT;
+ uniforms.uGatherTime.value=Q.get('gather')==='done'?99:(now-gatherStart)/1000;
+ uniforms.uViewportH.value=innerHeight;uniforms.uPixelRatio.value=renderer.getPixelRatio();
+ camera.position.set(dist*Math.sin(pol)*Math.sin(az),dist*Math.cos(pol),dist*Math.sin(pol)*Math.cos(az));
+ camera.lookAt(0,0,0);renderer.render(scene,camera);}
+requestAnimationFrame(frame);
+</script></body></html>
