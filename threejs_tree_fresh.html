@@ -10,7 +10,7 @@
   html,body{margin:0;height:100%;overflow:hidden;background:#05061a;font-family:system-ui,sans-serif}
   #app{position:fixed;inset:0;touch-action:none}
   canvas{display:block}
-  #merry{position:fixed;left:0;right:0;bottom:4.5vh;text-align:center;pointer-events:none;
+  #merry{position:fixed;left:0;right:0;bottom:8vh;text-align:center;pointer-events:none;
     font-family:'Great Vibes',cursive;font-size:clamp(32px,8vw,72px);color:#ffe9b8;
     text-shadow:0 0 18px rgba(255,190,80,.85),0 0 46px rgba(255,150,40,.45);opacity:0}
   #hud{position:fixed;top:14px;left:0;right:0;text-align:center;pointer-events:none;
@@ -131,7 +131,7 @@ scene.add(bg);
 
 /* ============ 树体几何约定：Y 向上，底 y=-1.55 宽，顶 y=1.55 尖 ============ */
 const Y_BOT=-1.55, Y_TOP=1.55, TREE_H=Y_TOP-Y_BOT;
-const profile = t => 1.0*Math.pow(1-t,.8)+.01; /* 仅丝带/装饰贴合参考 */
+const profile = t => 1.22*Math.pow(1-t,.72)+.01; /* 仅丝带/装饰贴合参考 */
 
 /* ============ 树体：枝条决定轮廓（禁止锥面填粒子） ============
    中心主轴 → 多层主枝（层数/枝数/长度/垂度全随机不齐）
@@ -150,15 +150,15 @@ function bez(p0,p1,p2,p3,s,out){
 
 /* 显式枝裙：9 层裙边，层间半径阶梯差 ~18%，裙边下缘垂挂锯齿，层间暗空隙带 */
 const SKIRTS=[];
-for(let i=0;i<9;i++){
-  const R=1.02*Math.pow(.82,i), y=-1.12+i*.295, droop=.36-i*.022;
-  const nC=Math.max(9,Math.round(20-i*1.3)), clusters=[];
+for(let i=0;i<7;i++){
+  const R=1.22*Math.pow(.75,i), y=-1.18+i*.40, droop=.50-i*.055;
+  const nC=Math.max(8,Math.round(22-i*2.2)), clusters=[];
   const off=rnd()*TAU;
   for(let c=0;c<nC;c++){
     if(rnd()<.08) continue;                       /* 整簇缺失留空隙 */
     clusters.push({ang:off+c*TAU/nC+(rnd()-.5)*.14,
-      rf:.86+rnd()*.22,                            /* 簇尖半径参差，冲出/凹入 */
-      droop:droop*(.75+rnd()*.55), yj:(rnd()-.5)*.07});
+      rf:.80+rnd()*.34,                            /* 簇尖半径参差，冲出/凹入 */
+      droop:droop*(.65+rnd()*.8), yj:(rnd()-.5)*.05});
   }
   SKIRTS.push({R,y,droop,clusters,w:R});
 }
@@ -183,15 +183,15 @@ function buildTree(n){
       if(isCore && rnd()<.42){ /* 内层实体核：阶梯半径内密填，不透底 */
         const ang=rnd()*TAU, rr=sk.R*.8*Math.sqrt(rnd());
         x=Math.cos(ang)*rr; z=Math.sin(ang)*rr;
-        y=sk.y-.22+rnd()*.34; tip=rr/sk.R;
+        y=sk.y-.34+Math.pow(rnd(),1.6)*.20; tip=rr/sk.R;
       } else { /* 裙边枝簇：沿簇下垂，簇间空隙，下缘锯齿尖角 */
         const cl=sk.clusters[(rnd()*sk.clusters.length)|0];
-        const s=Math.pow(rnd(),isCore?.8:.62); tip=s;         /* glow 偏梢部 */
+        const s=Math.pow(rnd(),isCore?.55:.45); tip=s;         /* glow 偏梢部 */
         const rr=sk.R*cl.rf*(.22+.78*s)+gauss()*.022;
         const ang=cl.ang+gauss()*.055*(1.15-s*.6);
         x=Math.cos(ang)*rr; z=Math.sin(ang)*rr;
-        y=sk.y+cl.yj-cl.droop*Math.pow(s,1.7)-Math.abs(gauss())*.028+gauss()*.02;
-        if(s>.86) y-= (s-.86)*.55;                            /* 簇尖垂挂尖角 */
+        y=sk.y+.06+cl.yj-cl.droop*Math.pow(s,1.35)-Math.abs(gauss())*.02+gauss()*.014;
+        if(s>.82) y-= (s-.82)*.9;                            /* 簇尖垂挂尖角 */
       }
     }
     y=clamp(y,Y_BOT-.04,Y_TOP+.04);
@@ -371,14 +371,14 @@ const ribbonMat=new THREE.ShaderMaterial({
     void main(){
       if(vUv.x>uReveal) discard;
       float edge=smoothstep(0.,.3,vUv.y)*smoothstep(1.,.7,vUv.y);
-      vec3 base=mix(vec3(.24,.07,.07),vec3(.42,.13,.12),edge);   // 降饱和降亮退装饰
+      vec3 base=mix(vec3(.5,.04,.05),vec3(.95,.16,.1),edge);   // 红金提亮
       float shade=.55+.45*abs(normalize(vN).z);
       float sheen=.9+.12*sin(uTime*2.+vUv.x*160.);
-      vec3 c=base*shade*sheen + vec3(.5,.18,.1)*pow(edge,3.)*.25;
+      vec3 c=base*shade*sheen + vec3(1.,.55,.15)*pow(edge,3.)*.45;
       float head=smoothstep(uReveal-.03,uReveal,vUv.x)*step(uReveal,.995);
       c+=vec3(.7,.35,.18)*head*.7;
       float endFade=smoothstep(0.,.04,vUv.x)*smoothstep(1.,.96,vUv.x);
-      gl_FragColor=vec4(c,uOpacity*endFade*.62);  /* 加透明 */
+      gl_FragColor=vec4(c,uOpacity*endFade*.92);
     }`
 });
 const ribbon=new THREE.Mesh(buildRibbon(), ribbonMat);
@@ -435,7 +435,7 @@ const haloMat=new THREE.ShaderMaterial({
       gl_FragColor=vec4(c*uOpacity,1.);
     }`
 });
-const halo=new THREE.Mesh(new THREE.CircleGeometry(1.28,72),haloMat);
+const halo=new THREE.Mesh(new THREE.CircleGeometry(1.58,72),haloMat);
 halo.rotation.x=-Math.PI/2; halo.position.y=Y_BOT-.03;
 world.add(halo);
 
@@ -574,11 +574,11 @@ function resize(){
   camera.aspect=w/h;
   const halfH=Math.tan(THREE.MathUtils.degToRad(camera.fov/2));
   /* 树总高约3.7（底-1.55到星1.9）：竖屏占高75%，同时宽度不裁切 */
-  const visH=3.7/(camera.aspect<1?.75:.88);
-  const visW=2.2/.94;
+  const visH=3.75/(camera.aspect<1?.78:.82);
+  const visW=2.85/.94;
   camera.position.z=Math.max(visH,visW/camera.aspect)/(2*halfH);
-  camera.position.y=.18;
-  camera.lookAt(0,.14,0);
+  camera.position.y=.1;
+  camera.lookAt(0,.05,0);
   camera.updateProjectionMatrix();
   bgMat.uniforms.uAspect.value=w/h;
   const scale=h/900;
