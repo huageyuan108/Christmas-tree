@@ -112,15 +112,15 @@ function generateParticles(max){
     angle+=GOLDEN+rand(-0.35,0.35);
     if(rng()<0.10) continue;                          // 随机缺枝→空隙
     const env=envelope(t);
-    let len=env*rand(0.42,1.22); if(t>0.82)len*=Math.max(0.18,1-(t-0.82)*4.2); // 顶部收尖
-    const droop=rand(0.14,0.42)*(0.86-t*0.30);        // 下半部垂度减小，收拢饱满不根须
+    let len=env*(t<0.5?rand(0.55,0.92):rand(0.42,1.08)); if(t>0.82)len*=Math.max(0.18,1-(t-0.82)*4.2); // 顶部收尖
+    const droop=rand(0.03,0.14)*(1.0-t*0.35);        // 下半部垂度减小，收拢饱满不根须
     const dirx=Math.cos(angle), dirz=Math.sin(angle);
     const sway=rand(-0.16,0.16);
     const pts=[];const SEG=7;
     for(let s=0;s<=SEG;s++){
       const u=s/SEG;
       const rad=len*Math.pow(u,0.9);
-      const yy=y - droop*len*Math.sin(u*Math.PI*0.72) + 0.10*len*Math.pow(Math.max(0,u-0.78)/0.22,2);
+      const yy=y - droop*len*Math.sin(u*Math.PI*0.72) + 0.05*len*Math.pow(Math.max(0,u-0.78)/0.22,2);
       const a2=angle+sway*u;
       pts.push(new THREE.Vector3(Math.cos(a2)*rad, yy, Math.sin(a2)*rad));
     }
@@ -129,7 +129,7 @@ function generateParticles(max){
     const sub=2+(rng()*3|0);
     for(let k=0;k<sub;k++){
       const u0=rand(0.35,0.8), base=pts[Math.min(SEG,Math.round(u0*SEG))];
-      const a3=angle+rand(-0.85,0.85), l2=len*rand(0.25,0.5), d2=droop*rand(0.7,1.2);
+      const a3=angle+rand(-0.7,0.7), l2=len*rand(0.18,0.36), d2=droop*rand(0.4,0.8);
       const p2=[];
       for(let s=0;s<=4;s++){const u=s/4;
         p2.push(new THREE.Vector3(
@@ -161,34 +161,34 @@ function generateParticles(max){
       const cx=p0.x+(p1.x-p0.x)*fr, cy=p0.y+(p1.y-p0.y)*fr, cz=p0.z+(p1.z-p0.z)*fr;
       // 噪声疏密：密度场低处跳过，形成枝叶纹理空隙
       const dens=fbm(cx*2.6,cy*2.6,cz*2.6);
-      const low=br.t<0.5; if(dens<(low?-0.10:0.02) && rng()<(low?0.55:0.88)) continue; if(fbm(cx*6.5,cy*6.5,cz*6.5)<(low?-0.45:-0.32) && rng()<(low?0.5:0.8)) continue;
+      const low=br.t<0.55; if(dens<(low?-0.55:0.02) && rng()<(low?0.25:0.88)) continue; if(fbm(cx*6.5,cy*6.5,cz*6.5)<(low?-0.75:-0.32) && rng()<(low?0.2:0.8)) continue;
       // 各向异性散布：沿枝方向拉长
       const tx=p1.x-p0.x,ty=p1.y-p0.y,tz=p1.z-p0.z,tl=Math.hypot(tx,ty,tz)||1;
       const sc=br.t<0.5?0.68:1.0; const along=gauss()*0.045*sc, side=gauss()*0.024*sc, up=gauss()*0.024*sc; // 下部散布收窄
-      const px=cx+tx/tl*along+side, py=cy+ty/tl*along+up-(br.t<0.5?0.004:0.012)*Math.abs(gauss()),
-            pz=cz+tz/tl*along+gauss()*0.024*sc;
+      let px=cx+tx/tl*along+side, py=Math.max(Y_BOT+0.06,cy+ty/tl*along+up-(br.t<0.5?0.002:0.012)*Math.abs(gauss())),
+            pz=cz+tz/tl*along+gauss()*0.024*sc; {const rr=Math.hypot(px,pz),lim=envelope(THREE.MathUtils.clamp((py-Y_BOT)/H,0,1))*1.02; if(rr>lim){px*=lim/rr;pz*=lim/rr;}}
       const radial=Math.hypot(px,pz), env=envelope(THREE.MathUtils.clamp((py-Y_BOT)/H,0,1));
       const depth=THREE.MathUtils.clamp(radial/(env+1e-4),0,1);
       colorAt(depth,u,C);
       const highlight=rng()<0.14;
       push(px,py,pz,C[0],C[1],C[2],
-        highlight?rand(1.5,2.2):rand(0.65,1.35),
-        highlight?rand(1.55,2.05):rand(0.78,1.22));
+        highlight?rand(1.9,2.8):rand(0.9,1.7),
+        highlight?rand(1.35,1.8):rand(0.85,1.25));
     }
   }
 
   /* ---- 内部体积粒子（~20%，厚度与暗部） ---- */
-  const innerTarget=Math.floor(max*0.92);
+  const innerTarget=Math.floor(max*0.94);
   let guard=0;
   while(n<innerTarget && guard++<max*4){
     const t=Math.pow(rng(),1.28), y=Y_BOT+t*H; // 内部粒子偏下半部填充
     const env=envelope(t)*(t<0.5?0.94:0.88);
     const a=rand(Math.PI*2), rr=env*Math.sqrt(rng());
     const x=Math.cos(a)*rr, z=Math.sin(a)*rr;
-    if(fbm(x*2.2+7,y*2.2,z*2.2)<(t<0.5?-0.06:0.08) && rng()<(t<0.5?0.55:0.88)) continue; // 内部空腔，下部更饱满
+    if(fbm(x*2.2+7,y*2.2,z*2.2)<(t<0.6?-0.65:0.08) && rng()<(t<0.6?0.2:0.88)) continue; // 内部空腔，下部更饱满
     const depth=rr/(env+1e-4);
     colorAt(depth*0.55,0,C);
-    push(x,y,z,C[0]*0.95,C[1]*0.95,C[2]*0.95,rand(0.7,1.4),rand(0.55,0.9));
+    push(x,y,z,C[0]*1.05,C[1]*1.05,C[2]*1.05,rand(0.95,1.8),rand(0.7,1.05));
   }
 
   /* ---- 轮廓梢部粒子（剩余，边缘参差清晰） ---- */
@@ -260,8 +260,8 @@ const mat=new THREE.ShaderMaterial({
       float dist=-mv.z;
       vShade=clamp(1.78-(dist-5.2)*0.52,0.46,1.38); // 前亮后暗，厚度层次
       vFade=smoothstep(14.0,7.0,dist);
-      float px=size*0.42*(6.0/max(dist,0.1))*(uScale/450.0);
-      px=clamp(px,0.30,2.4);
+      float px=size*0.58*(6.0/max(dist,0.1))*(uScale/450.0);
+      px=clamp(px,0.45,3.6);
       mv.xy+=position.xy*px*dist/uScale*2.0;
       gl_Position=projectionMatrix*mv;
     }`,
@@ -269,18 +269,18 @@ const mat=new THREE.ShaderMaterial({
     varying vec3 vCol; varying vec2 vUv; varying float vBright; varying float vFade; varying float vShade;
     void main(){
       vec2 c=vUv-0.5; float d=length(c)*2.0;
-      float core=exp(-d*d*16.0);             // 锐利小核
-      float halo=exp(-d*d*5.0)*0.42;         // 辉光加强，粒径不变防气泡
+      float core=exp(-d*d*7.0);             // 锐利小核
+      float halo=exp(-d*d*2.2)*0.75;         // 辉光加强，粒径不变防气泡
       float a=(core+halo)*vFade;
       if(a<0.003) discard;
-      vec3 col=vCol*vBright*vShade*(0.85+0.95*core);
+      vec3 col=vCol*vBright*vShade*(0.75+0.85*core+0.45*halo);
       gl_FragColor=vec4(col,a*0.95);
     }`
 });
 const tree=new THREE.Mesh(geo,mat);
 tree.frustumCulled=false;
 const group=new THREE.Group();
-group.add(tree); group.position.y=0.28; scene.add(group);
+group.add(tree); group.position.y=0.05; scene.add(group);
 
 /* ---------- 交互：拖动/触控旋转 ---------- */
 let rotY=0, rotX=0.06, velY=0, dragging=false, lastX=0,lastY=0, paused=false, zoom=1;
@@ -288,7 +288,7 @@ const pointers=new Map(); let pinchDist=0;
 const el=renderer.domElement;
 el.addEventListener('pointerdown',e=>{pointers.set(e.pointerId,[e.clientX,e.clientY]);dragging=true;lastX=e.clientX;lastY=e.clientY;el.setPointerCapture(e.pointerId);
   if(pointers.size===2){const v=[...pointers.values()];pinchDist=Math.hypot(v[0][0]-v[1][0],v[0][1]-v[1][1]);}});
-function applyZoom(){const fitH=5.9,fitW=4.0;const t=Math.tan(THREE.MathUtils.degToRad(camera.fov/2));camera.position.z=Math.max(fitH/(2*t),fitW/(2*t*camera.aspect),4.6)*zoom;camera.updateProjectionMatrix();}
+function applyZoom(){const fitH=3.85,fitW=3.35;const t=Math.tan(THREE.MathUtils.degToRad(camera.fov/2));camera.position.z=Math.max(fitH/(2*t),fitW/(2*t*camera.aspect),4.6)*zoom;camera.updateProjectionMatrix();}
 addEventListener('wheel',e=>{e.preventDefault();zoom=THREE.MathUtils.clamp(zoom*Math.exp(e.deltaY*0.0012),0.30,1.8);applyZoom();},{passive:false});
 el.addEventListener('pointermove',e=>{
   if(pointers.has(e.pointerId))pointers.set(e.pointerId,[e.clientX,e.clientY]);
@@ -330,7 +330,7 @@ applyDensity(targetCount);
 function onResize(){
   camera.aspect=innerWidth/innerHeight;
   // 竖屏保证树完整入画
-  const fitH=5.9, fitW=4.0;
+  const fitH=3.85, fitW=3.35;
   const distH=fitH/(2*Math.tan(THREE.MathUtils.degToRad(camera.fov/2)));
   const distW=fitW/(2*Math.tan(THREE.MathUtils.degToRad(camera.fov/2))*camera.aspect);
   camera.position.z=Math.max(distH,distW,4.6)*zoom;
