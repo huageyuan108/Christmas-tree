@@ -71,7 +71,7 @@ const fbm=(x,y,z)=> vnoise(x,y,z)*0.55 + vnoise(x*2.3+5.2,y*2.3,z*2.3)*0.3 + vno
 /* ---------- 树形包络（仅作枝长上限，不直接撒粒子） ---------- */
 const Y_BOT=-1.55, Y_TOP=1.55, H=Y_TOP-Y_BOT;
 function envelope(t){ // t:0底→1顶，半径带自然弯曲而非直线锥面
-  return 1.28*Math.pow(1-t,0.82)*(0.92+0.16*Math.sin(t*5.1+0.6)) + 0.02;
+  return 1.28*Math.pow(1-t,1.18)*(0.92+0.16*Math.sin(t*5.1+0.6)) + 0.005;
 }
 
 /* ============================================================
@@ -97,9 +97,8 @@ function generateParticles(max){
   // 颜色：内暗（深琥珀/暗玫瑰金）→ 中暖金 → 梢香槟/暖白，少量红闪
   function colorAt(depth, tip, out){
     const d=THREE.MathUtils.clamp(depth,0,1), tp=THREE.MathUtils.clamp(tip,0,1);
-    let r=0.32+0.55*d+0.28*tp, g=0.16+0.38*d+0.30*tp, b=0.05+0.14*d+0.34*tp;
-    if(rng()<0.018){r=0.85;g=0.16;b=0.12;}           // 少量红点缀
-    const v=rand(0.82,1.12); out[0]=r*v;out[1]=g*v;out[2]=b*v;
+    let r=0.42+0.50*d+0.16*tp, g=0.20+0.40*d+0.16*tp, b=0.025+0.07*d+0.16*tp;
+    const v=rand(0.75,1.02); out[0]=r*v;out[1]=g*v;out[2]=b*v;
   }
   const C=[0,0,0];
 
@@ -113,7 +112,7 @@ function generateParticles(max){
     angle+=GOLDEN+rand(-0.35,0.35);
     if(rng()<0.10) continue;                          // 随机缺枝→空隙
     const env=envelope(t);
-    const len=env*rand(0.42,1.22);                    // 枝长大方差→轮廓锯齿
+    let len=env*rand(0.42,1.22); if(t>0.82)len*=Math.max(0.18,1-(t-0.82)*4.2); // 顶部收尖
     const droop=rand(0.18,0.55)*(1.15-t*0.55);        // 下层更垂
     const dirx=Math.cos(angle), dirz=Math.sin(angle);
     const sway=rand(-0.16,0.16);
@@ -141,10 +140,10 @@ function generateParticles(max){
   }
   // 树尖收束短枝
   for(let i=0;i<26;i++){
-    const a=rand(Math.PI*2), l=rand(0.08,0.3), y0=Y_TOP-rand(0.05,0.42);
+    const a=rand(Math.PI*2), l=rand(0.04,0.16), y0=Y_TOP-rand(0.02,0.38);
     const pts=[new THREE.Vector3(0,y0,0),
       new THREE.Vector3(Math.cos(a)*l*0.6,y0+l*0.55,Math.sin(a)*l*0.6),
-      new THREE.Vector3(Math.cos(a)*l*0.35,y0+l,Math.sin(a)*l*0.35)];
+      new THREE.Vector3(Math.cos(a)*l*0.18,Math.min(Y_TOP+0.12,y0+l*1.5),Math.sin(a)*l*0.18)];
     branches.push({pts,len:l,t:1});
   }
 
@@ -161,19 +160,19 @@ function generateParticles(max){
       const cx=p0.x+(p1.x-p0.x)*fr, cy=p0.y+(p1.y-p0.y)*fr, cz=p0.z+(p1.z-p0.z)*fr;
       // 噪声疏密：密度场低处跳过，形成枝叶纹理空隙
       const dens=fbm(cx*2.6,cy*2.6,cz*2.6);
-      if(dens<-0.28 && rng()<0.75) continue;
+      if(dens<0.02 && rng()<0.88) continue; if(fbm(cx*6.5,cy*6.5,cz*6.5)<-0.32 && rng()<0.8) continue;
       // 各向异性散布：沿枝方向拉长
       const tx=p1.x-p0.x,ty=p1.y-p0.y,tz=p1.z-p0.z,tl=Math.hypot(tx,ty,tz)||1;
-      const along=gauss()*0.055, side=gauss()*0.038, up=gauss()*0.038;
+      const along=gauss()*0.045, side=gauss()*0.024, up=gauss()*0.024;
       const px=cx+tx/tl*along+side, py=cy+ty/tl*along+up-0.012*Math.abs(gauss()),
-            pz=cz+tz/tl*along+gauss()*0.038;
+            pz=cz+tz/tl*along+gauss()*0.024;
       const radial=Math.hypot(px,pz), env=envelope(THREE.MathUtils.clamp((py-Y_BOT)/H,0,1));
       const depth=THREE.MathUtils.clamp(radial/(env+1e-4),0,1);
       colorAt(depth,u,C);
       const highlight=rng()<0.05;
       push(px,py,pz,C[0],C[1],C[2],
-        highlight?rand(2.6,4.2):rand(1.1,2.4),
-        highlight?rand(1.15,1.5):rand(0.55,1.0));
+        highlight?rand(1.5,2.2):rand(0.65,1.35),
+        highlight?rand(0.85,1.1):rand(0.38,0.72));
     }
   }
 
@@ -185,10 +184,10 @@ function generateParticles(max){
     const env=envelope(t)*0.88;
     const a=rand(Math.PI*2), rr=env*Math.sqrt(rng());
     const x=Math.cos(a)*rr, z=Math.sin(a)*rr;
-    if(fbm(x*2.2+7,y*2.2,z*2.2)<-0.18 && rng()<0.8) continue; // 内部空腔
+    if(fbm(x*2.2+7,y*2.2,z*2.2)<0.08 && rng()<0.88) continue; // 内部空腔
     const depth=rr/(env+1e-4);
     colorAt(depth*0.55,0,C);
-    push(x,y,z,C[0]*0.8,C[1]*0.8,C[2]*0.8,rand(1.2,2.6),rand(0.35,0.7));
+    push(x,y,z,C[0]*0.75,C[1]*0.75,C[2]*0.75,rand(0.7,1.4),rand(0.25,0.5));
   }
 
   /* ---- 轮廓梢部粒子（剩余，边缘参差清晰） ---- */
@@ -198,7 +197,7 @@ function generateParticles(max){
     const tip=br.pts[br.pts.length-1];
     const x=tip.x+gauss()*0.05, y=tip.y+gauss()*0.05, z=tip.z+gauss()*0.05;
     colorAt(1,1,C);
-    push(x,y,z,C[0],C[1],C[2],rand(1.0,2.2),rand(0.8,1.25));
+    push(x,y,z,C[0],C[1],C[2],rand(0.6,1.2),rand(0.55,0.9));
   }
   return {pos,col,misc,count:n};
 }
@@ -208,14 +207,14 @@ const renderer=new THREE.WebGLRenderer({antialias:true,powerPreference:'high-per
 renderer.setPixelRatio(Math.min(devicePixelRatio,2));
 renderer.setSize(innerWidth,innerHeight);
 renderer.toneMapping=THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure=1.05;
+renderer.toneMappingExposure=0.92;
 renderer.outputColorSpace=THREE.SRGBColorSpace;
 document.getElementById('app').appendChild(renderer.domElement);
 
 const scene=new THREE.Scene();
 scene.background=new THREE.Color(0x070812);
 const camera=new THREE.PerspectiveCamera(42,innerWidth/innerHeight,0.1,100);
-camera.position.set(0,0.15,6.4);
+camera.position.set(0,0,7.2);
 camera.lookAt(0,0,0);
 
 /* ---------- 实例化粒子（自定义 Shader） ---------- */
@@ -259,8 +258,8 @@ const mat=new THREE.ShaderMaterial({
       vec4 mv=modelViewMatrix*vec4(p,1.0);
       float dist=-mv.z;
       vFade=smoothstep(14.0,7.0,dist);
-      float px=size*uScale*0.0038/max(dist,0.1)*10.0;
-      px=clamp(px,1.0,26.0);
+      float px=size*0.42*(6.0/max(dist,0.1))*(uScale/450.0);
+      px=clamp(px,0.30,2.4);
       mv.xy+=position.xy*px*dist/uScale*2.0;
       gl_Position=projectionMatrix*mv;
     }`,
@@ -268,12 +267,12 @@ const mat=new THREE.ShaderMaterial({
     varying vec3 vCol; varying vec2 vUv; varying float vBright; varying float vFade;
     void main(){
       vec2 c=vUv-0.5; float d=length(c)*2.0;
-      float core=exp(-d*d*5.5);              // 锐利颗粒核
-      float halo=exp(-d*d*2.2)*0.35;         // 柔和辉光
+      float core=exp(-d*d*16.0);             // 锐利小核
+      float halo=exp(-d*d*7.0)*0.10;         // 极弱辉光
       float a=(core+halo)*vFade;
       if(a<0.003) discard;
-      vec3 col=vCol*vBright*(0.75+0.65*core);
-      gl_FragColor=vec4(col,a*0.92);
+      vec3 col=vCol*vBright*(0.55+0.55*core);
+      gl_FragColor=vec4(col,a*0.85);
     }`
 });
 const tree=new THREE.Mesh(geo,mat);
@@ -282,16 +281,22 @@ const group=new THREE.Group();
 group.add(tree); scene.add(group);
 
 /* ---------- 交互：拖动/触控旋转 ---------- */
-let rotY=0, rotX=0.06, velY=0, dragging=false, lastX=0,lastY=0, paused=false;
+let rotY=0, rotX=0.06, velY=0, dragging=false, lastX=0,lastY=0, paused=false, zoom=1;
+const pointers=new Map(); let pinchDist=0;
 const el=renderer.domElement;
-el.addEventListener('pointerdown',e=>{dragging=true;lastX=e.clientX;lastY=e.clientY;el.setPointerCapture(e.pointerId)});
+el.addEventListener('pointerdown',e=>{pointers.set(e.pointerId,[e.clientX,e.clientY]);dragging=true;lastX=e.clientX;lastY=e.clientY;el.setPointerCapture(e.pointerId);
+  if(pointers.size===2){const v=[...pointers.values()];pinchDist=Math.hypot(v[0][0]-v[1][0],v[0][1]-v[1][1]);}});
+el.addEventListener('wheel',e=>{e.preventDefault();zoom=THREE.MathUtils.clamp(zoom*(e.deltaY<0?0.9:1.11),0.32,1.6);onResize();},{passive:false});
 el.addEventListener('pointermove',e=>{
+  if(pointers.has(e.pointerId))pointers.set(e.pointerId,[e.clientX,e.clientY]);
+  if(pointers.size===2){const v=[...pointers.values()];const d=Math.hypot(v[0][0]-v[1][0],v[0][1]-v[1][1]);
+    if(pinchDist>0){zoom=THREE.MathUtils.clamp(zoom*pinchDist/Math.max(d,1),0.32,1.6);onResize();} pinchDist=d; return;}
   if(!dragging)return;
   const dx=e.clientX-lastX, dy=e.clientY-lastY; lastX=e.clientX;lastY=e.clientY;
   rotY+=dx*0.008; velY=dx*0.008;
   rotX=THREE.MathUtils.clamp(rotX+dy*0.005,-0.55,0.65);
 });
-const endDrag=()=>dragging=false;
+const endDrag=e=>{pointers.delete(e.pointerId);if(pointers.size<2)pinchDist=0;if(pointers.size===0)dragging=false;};
 el.addEventListener('pointerup',endDrag); el.addEventListener('pointercancel',endDrag);
 
 function setView(y,x){rotY=y;rotX=x;velY=0}
@@ -322,10 +327,10 @@ applyDensity(targetCount);
 function onResize(){
   camera.aspect=innerWidth/innerHeight;
   // 竖屏保证树完整入画
-  const fitH=4.3, fitW=3.4;
+  const fitH=5.4, fitW=4.4;
   const distH=fitH/(2*Math.tan(THREE.MathUtils.degToRad(camera.fov/2)));
   const distW=fitW/(2*Math.tan(THREE.MathUtils.degToRad(camera.fov/2))*camera.aspect);
-  camera.position.z=Math.max(distH,distW,4.6);
+  camera.position.z=Math.max(distH,distW,4.6)*zoom;
   camera.updateProjectionMatrix();
   renderer.setSize(innerWidth,innerHeight);
   uniforms.uScale.value=innerHeight*renderer.getPixelRatio()*0.5;
