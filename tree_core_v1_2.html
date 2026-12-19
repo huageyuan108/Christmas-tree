@@ -1,6 +1,6 @@
 <!doctype html><html lang="zh"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<title>MAGIC CHRISTMAS V1.2 Tree Core Stage A Main Filament Width</title>
+<title>MAGIC CHRISTMAS V1.2 Tree Core Stage B Secondary Network</title>
 <style>html,body{margin:0;height:100%;background:#04060f;overflow:hidden;font-family:system-ui}
 #c{position:fixed;inset:0;touch-action:none}
 #ui{position:fixed;left:10px;right:10px;bottom:10px;color:#dfe9ff;font-size:13px;background:rgba(8,12,28,.55);padding:8px 10px;border-radius:12px;backdrop-filter:blur(6px)}
@@ -8,7 +8,7 @@
 #ui label{margin:0 6px}input[type=range]{width:90px;vertical-align:middle}
 #hud{position:fixed;top:10px;left:12px;color:#aebfe8;font-size:12px}</style>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
-</head><body><canvas id="c"></canvas><div id="hud">V1.2 Stage A · 主丝宽度测试 · 拖动旋转 · 双指缩放</div>
+</head><body><canvas id="c"></canvas><div id="hud">V1.2 Stage B · 次级光网 · 主丝宽度B · 拖动旋转 · 双指缩放</div>
 <div id="ui">
 <button data-v="front">正面</button><button data-v="side">侧面</button><button data-v="oblique">斜角</button>
 <button id="replay">重播汇聚</button><button id="pause">暂停</button>
@@ -44,22 +44,57 @@ curves.forEach((c,id)=>{const inv=arcTable(h=>mainPointJS(c,h),256);
 function dataTex(data,w,h){const t=new THREE.DataTexture(data,w,h,THREE.RGBAFormat,THREE.FloatType);
  t.minFilter=t.magFilter=THREE.NearestFilter;t.needsUpdate=true;return t;}
 const arcMainTex=dataTex(arcMainData,257,9);
-// secondary curves: anchors on main curves (arc u), quadratic bezier to neighbour
-const NSEC=110,secs=[];
-for(let i=0;i<NSEC;i++){const a=Math.floor(rng()*9);let b=Math.floor(rng()*9);if(b===a)b=(b+1)%9;
- const ua=.08+rng()*.8, ub=Math.min(.97,Math.max(.03,ua+(rng()-.5)*.22));
- const invA=arcTable(h=>mainPointJS(curves[a],h),64),invB=arcTable(h=>mainPointJS(curves[b],h),64);
- const hA=invA[Math.round(ua*64)],hB=invB[Math.round(ub*64)];
- const P0=mainPointJS(curves[a],hA),P2=mainPointJS(curves[b],hB);
- const mid=P0.clone().add(P2).multiplyScalar(.5);
- const radial=new THREE.Vector3(mid.x,0,mid.z).normalize();
- const C=mid.add(radial.multiplyScalar((rng()-.35)*.35)).add(new THREE.Vector3(0,(rng()-.5)*.18,0));
- secs.push({P0,C,P2,phase:rng(),life:5+rng()*7,bright:.3+rng()*.35});}
+// secondary curves (Stage B): 240 total = 190 main-to-main links + 50 branches off a link.
+// Height strata by anchor h (0=bottom,1=top): 70% mid-lower h .04-.42, 22% h .42-.68,
+// 8% upper h .68-.90 (light top). Anchors on DIFFERENT main curves; |dh|>=.05 and
+// |dy|/chord>.18 rejects near-horizontal ring-like links. Control point offset radial
+// (in/out, depth) + tangential + vertical, scaled by chord -> varied length/bend/depth,
+// local crossings, not coplanar, no grid. Width .45-1.15px << main B width, bright .14-.50.
+const NSEC=240,NBRANCH=50,secs=[];
+function uForH(id,h){let lo=0,hi=256;while(lo<hi){const m=(lo+hi)>>1;
+  if(arcMainData[(id*257+m)*4]<h)lo=m+1;else hi=m;}return lo/256;}
+function mainAnchor(id,h){return mainPointJS(curves[id],h);}
+function bezJS(s,t){const w=1-t;return s.P0.clone().multiplyScalar(w*w)
+ .add(s.C.clone().multiplyScalar(2*t*w)).add(s.P2.clone().multiplyScalar(t*t));}
+function sampleH(){const r=rng();return r<.70?.04+rng()*.38:r<.92?.42+rng()*.26:.68+rng()*.22;}
+for(let i=0;i<NSEC;i++){
+ const branch=i>=NSEC-NBRANCH;
+ let P0,P2,hA,hB,best=null;
+ for(let att=0;att<14;att++){
+  let a,b;
+  if(branch){const parent=secs[Math.floor(rng()*(NSEC-NBRANCH))];
+   P0=bezJS(parent,.3+rng()*.4);hA=Math.min(.95,Math.max(.03,(P0.y-Y0)/H));
+   b=Math.floor(rng()*9);hB=Math.min(.96,Math.max(.03,hA+(rng()<.5?-1:1)*(.05+rng()*.17)));
+   P2=mainAnchor(b,hB);
+  }else{a=Math.floor(rng()*9);b=Math.floor(rng()*9);if(b===a)b=(b+1)%9;
+   hA=sampleH();const dh=(rng()<.5?-1:1)*(.05+(rng()<.7?rng()*.17:.17+rng()*.15));
+   hB=Math.min(.96,Math.max(.03,hA+dh));P0=mainAnchor(a,hA);P2=mainAnchor(b,hB);}
+  const chord=P0.distanceTo(P2),slope=Math.abs(P2.y-P0.y)/Math.max(chord,1e-4);
+  const score=(chord>=.28&&chord<=1.0&&slope>.18)?1:0;
+  if(!best||score>best.score)best={P0:P0.clone(),P2:P2.clone(),hA,hB,chord,score};
+  if(score)break;}
+ P0=best.P0;P2=best.P2;hA=best.hA;hB=best.hB;
+ const chord=best.chord,mid=P0.clone().add(P2).multiplyScalar(.5);
+ let radial=new THREE.Vector3(mid.x,0,mid.z);
+ if(radial.lengthSq()<1e-4)radial.set(Math.cos(rng()*6.283),0,Math.sin(rng()*6.283));
+ radial.normalize();
+ const tangent=new THREE.Vector3(-radial.z,0,radial.x);
+ const C=mid.clone()
+  .add(radial.clone().multiplyScalar((-.14+rng()*.42)*chord))
+  .add(tangent.multiplyScalar((rng()-.5)*.5*chord))
+  .add(new THREE.Vector3(0,(rng()-.5)*.34*chord,0));
+ const hMid=(hA+hB)/2;
+ secs.push({P0,C,P2,branch,hMid,chord,phase:rng(),persist:rng()<.35,
+  width:branch?.45+rng()*.4:.6+rng()*.55,
+  bright:(.2+rng()*.3)*(1.05-.35*hMid)});}
+window.__TREE_STATS={nsec:NSEC,branches:NBRANCH,
+ midLower:secs.filter(s=>s.hMid<.45).length,upper:secs.filter(s=>s.hMid>=.7).length,
+ chordMin:Math.min(...secs.map(s=>s.chord)),chordMax:Math.max(...secs.map(s=>s.chord))};
 const secCtrlData=new Float32Array(3*NSEC*4),arcSecData=new Float32Array(65*NSEC*4);
 secs.forEach((s,id)=>{[s.P0,s.C,s.P2].forEach((p,col)=>{const o=(id*3+col)*4;
-  secCtrlData[o]=p.x;secCtrlData[o+1]=p.y;secCtrlData[o+2]=p.z;secCtrlData[o+3]=1;});
- const inv=arcTable(u=>{const a=s.P0.clone().multiplyScalar((1-u)*(1-u)),
-  b=s.C.clone().multiplyScalar(2*u*(1-u)),c=s.P2.clone().multiplyScalar(u*u);return a.add(b).add(c);},64);
+  secCtrlData[o]=p.x;secCtrlData[o+1]=p.y;secCtrlData[o+2]=p.z;
+  secCtrlData[o+3]=col===0?s.width:col===1?s.bright:s.phase+(s.persist?2:0);});
+ const inv=arcTable(u=>bezJS(s,u),64);
  for(let i=0;i<=64;i++)arcSecData[(id*65+i)*4]=inv[i];});
 const secCtrlTex=dataTex(secCtrlData,3,NSEC),arcSecTex=dataTex(arcSecData,65,NSEC);
 
@@ -80,9 +115,9 @@ composer.addPass(new RenderPass(scene,camera));
 const bloomPass=new UnrealBloomPass(new THREE.Vector2(innerWidth/2,innerHeight/2),0.38,0.45,0.82);
 composer.addPass(bloomPass);
 
-// V1.2 Stage A: ?width=A|B|C scales ONLY main-filament ribbon widthPx (A=existing baseline)
+// V1.2: ?width=A|B|C scales ONLY main-filament ribbon widthPx; default B (Stage A verdict)
 const WIDTH_SCALES={A:1.0,B:1.6,C:2.3};
-const widthTier=WIDTH_SCALES[Q.get('width')]?Q.get('width'):'A';
+const widthTier=WIDTH_SCALES[Q.get('width')]?Q.get('width'):'B'; // Stage B default
 const uniforms={uMainWidthScale:{value:WIDTH_SCALES[widthTier]},uTime:{value:0},uGatherTime:{value:Q.get('gather')==='done'?99:0},
  uColorMix:{value:parseFloat(Q.get('color')||0)},uPixelRatio:{value:renderer.getPixelRatio()},
  uViewportH:{value:innerHeight},uTanHalfFov:{value:Math.tan(camera.fov*Math.PI/360)},
@@ -155,11 +190,14 @@ void main(){int id=int(aId+0.5);
  float widthPx;
  #ifdef SECONDARY
   float hash=fract(sin(float(id)*12.9898)*43758.5453);
-  widthPx=0.75+hash*0.9; vBright=0.26+hash*0.34;
-  float cyc=fract(uTime/(6.0+hash*7.0)+float(id)*0.137);
-  float life=smoothstep(0.,.18,cyc)*(1.-smoothstep(.72,1.,cyc));
-  float reveal=smoothstep(4.2,6.5,uGatherTime);
-  vAlpha=life*reveal*(0.4+0.55*hash);
+  widthPx=texelFetch(uSecCtrl,ivec2(0,id),0).w;      // .45-1.15px, finer than main
+  vBright=texelFetch(uSecCtrl,ivec2(1,id),0).w;      // .14-.50, dimmer than main
+  float pw=texelFetch(uSecCtrl,ivec2(2,id),0).w;     // phase + 2 if persistent
+  float cyc=fract(uTime/(6.0+hash*7.0)+fract(pw));
+  float fade=smoothstep(0.,.18,cyc)*(1.-smoothstep(.72,1.,cyc));
+  float life=mix(fade,0.65+0.35*fade,step(2.,pw));   // 35% persist, rest appear/vanish
+  float reveal=smoothstep(3.6,6.0,uGatherTime);
+  vAlpha=life*reveal*(0.55+0.45*hash);
  #else
   widthPx=uCurveB[id].z*(0.85+0.3*sin(aU*21.+uCurveB[id].y*4.))*uMainWidthScale; // Stage A test scale; secondary width unchanged
   vBright=uCurveB[id].w;
@@ -324,7 +362,7 @@ function frame(now){requestAnimationFrame(frame);
     document.getElementById('info').textContent=n+'粒子(自动降级)';}}}
  else slowTime=Math.max(0,slowTime-dt);
  if(now-fpsShown>1000){fpsShown=now;
-  document.getElementById('hud').textContent='V1.2-A width='+widthSel.value+'×'+uniforms.uMainWidthScale.value.toFixed(1)+' · '+Math.round(fpsEMA)+'fps · DPR'+renderer.getPixelRatio().toFixed(2)+' · '+renderer.domElement.width+'×'+renderer.domElement.height+' · 拖动旋转';}
+  document.getElementById('hud').textContent='V1.2-B sec240 width='+widthSel.value+'×'+uniforms.uMainWidthScale.value.toFixed(1)+' · '+Math.round(fpsEMA)+'fps · DPR'+renderer.getPixelRatio().toFixed(2)+' · '+renderer.domElement.width+'×'+renderer.domElement.height+' · 拖动旋转';}
  uniforms.uViewportH.value=innerHeight;uniforms.uPixelRatio.value=renderer.getPixelRatio();
  camera.position.set(dist*Math.sin(pol)*Math.sin(az),dist*Math.cos(pol),dist*Math.sin(pol)*Math.cos(az));
  camera.lookAt(0,0,0);if(bloomOn)composer.render();else renderer.render(scene,camera);}
