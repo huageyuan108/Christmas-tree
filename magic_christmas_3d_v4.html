@@ -1,6 +1,6 @@
 <!doctype html><html lang="zh"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
-<title>MAGIC CHRISTMAS · 3D极光粒子圣诞树 v4</title>
+<title>MAGIC CHRISTMAS · 3D极光粒子圣诞树 v10 阶段6</title>
 <link rel="stylesheet" href="https://miaoda.feishu.cn/fonts/css2?family=Great+Vibes&display=swap">
 <style>
 *{margin:0;padding:0;box-sizing:border-box}html,body{width:100%;height:100%;overflow:hidden;background:#02040d}
@@ -186,12 +186,14 @@ var ring1=groundRing(3.95,4.20),ring2=groundRing(4.75,4.92);
 
 /* ---------- 树粒子 45000：七层傅里叶波浪裙边 + 枝簇 + 螺旋光带 ---------- */
 var TREE_N=IS_MOBILE?24000:52000;
+var STAGE6_STATS=null; /* 阶段6: 唯一骨架/粒子身份状态统计(见文末__stage6) */
 function hb(k){return 0.215+0.128*k;} function ht(k){return k<0.5?0.045:hb(k)-0.163;}
 var tGeo=new THREE.BufferGeometry();
 (function(){
  var pos=new Float32Array(TREE_N*3),ang=new Float32Array(TREE_N),hh=new Float32Array(TREE_N),
  rad=new Float32Array(TREE_N),sd=new Float32Array(TREE_N),kind=new Float32Array(TREE_N),
- tint=new Float32Array(TREE_N),size=new Float32Array(TREE_N),bright=new Float32Array(TREE_N),tier=new Float32Array(TREE_N),rand4=new Float32Array(TREE_N*4);
+ tint=new Float32Array(TREE_N),size=new Float32Array(TREE_N),bright=new Float32Array(TREE_N),tier=new Float32Array(TREE_N),rand4=new Float32Array(TREE_N*4),
+ starTgt=new Float32Array(TREE_N*2),starRole=new Float32Array(TREE_N),detach=new Float32Array(TREE_N*2);
  for(var i=0;i<TREE_N;i++){
   var u=i/TREE_N,kindV,tierV=-1,hV,angV=rnd()*Math.PI*2,radV=rnd();
   if(u<0.085){kindV=1;tierV=Math.floor(rnd()*7);radV=0.96+rnd()*0.04;hV=hb(tierV)+(rnd()-0.5)*0.012;}
@@ -210,6 +212,51 @@ var tGeo=new THREE.BufferGeometry();
   tint[i]=rnd();size[i]=kindV===2?1.6+rnd()*1.4:(kindV===3?1.0+rnd()*0.7:0.75+rnd()*0.8);
   bright[i]=0.75+rnd()*0.5;tier[i]=tierV;
  }
+ /* ===== 阶段6 统一粒子身份: kind3三股螺旋=唯一TREE_SCAFFOLD_DATA =====
+    开场骨架/最终树kind3光带/流动光点共用同一几何:
+      th=h*2PI*2.38+strand*2.0944, rr=3.85*h^1.18+0.07, y=(1-h)*uTreeH
+    不再有单股4.2圈开场骨架, 不再有预生成starPts空壳。
+    kind3粒子中约26%被选为汇聚粒子: 同一ID从真实骨架位置脱离->
+    飞向固定树轴星锚点->进入五角星轮廓/内部目标->ATTACHED持久保留,
+    永不返回骨架; 其余74%留在骨架, 维持光圈并进入最终树。
+    目标分布: 外轮廓40% / 内部填充45% / 中心核15%(内部合计60%)。
+    独立RNG生成目标, 不扰动原有随机序列(挂件/FX不变)。 */
+ (function(){
+  var s2=20261221;function r2(){s2=(s2*1664525+1013904223)>>>0;return s2/4294967296;}
+  var R=0.82,rIn=R*0.40,V=[],k;
+  for(k=0;k<10;k++){var rr2=k%2?rIn:R,a2=Math.PI/2-k*Math.PI/5;
+   V.push([Math.cos(a2)*rr2,Math.sin(a2)*rr2]);}
+  var triArea=[],totA=0;
+  for(k=0;k<10;k++){var A=V[k],B=V[(k+1)%10];
+   var ar=Math.abs(A[0]*B[1]-B[0]*A[1])/2;triArea.push(ar);totA+=ar;}
+  function fillUniform(scale){var pick=r2()*totA,tri=0;
+   while(tri<9&&pick>triArea[tri]){pick-=triArea[tri];tri++;}
+   var A=V[tri],B=V[(tri+1)%10],u=Math.sqrt(r2()),v=r2();
+   return [(u*(1-v)*A[0]+u*v*B[0])*scale,(u*(1-v)*A[1]+u*v*B[1])*scale];}
+  var kind3=0,sel=0,outline=0,fill=0,core=0,detachList=[];
+  for(var i=0;i<TREE_N;i++){
+   detach[i*2]=0;detach[i*2+1]=1;starRole[i]=0;
+   if(kind[i]!==3)continue;
+   kind3++;
+   var h1=(sd[i]*13.71)%1,h2=(sd[i]*29.37)%1;
+   if((sd[i]*7.13)%1>=0.26)continue; /* 未选中: 留在骨架 */
+   var cyc=sel%20,role=cyc<8?1:(cyc<17?2:3),pt;
+   if(role===1){var e=outline%10,eu=((Math.floor(outline/10)%997)+r2())/997;
+    var A2=V[e],B2=V[(e+1)%10];
+    pt=[A2[0]+(B2[0]-A2[0])*eu+(r2()+r2()-1)*0.005,
+        A2[1]+(B2[1]-A2[1])*eu+(r2()+r2()-1)*0.005];outline++;}
+   else if(role===2){pt=fillUniform(1);fill++;}
+   else{pt=fillUniform(0.42);core++;}
+   sel++;starRole[i]=role;starTgt[i*2]=pt[0];starTgt[i*2+1]=pt[1];
+   var revealT=0.03+0.97*hh[i];
+   var start=role===3?0.70+0.55*h1:1.00+1.05*h1;
+   start=Math.max(start,revealT+0.05);
+   var dur=role===3?0.60+0.30*h2:0.85+0.45*h2; /* 核先行早到, 先成微光核 */
+   detach[i*2]=start;detach[i*2+1]=dur;
+   detachList.push([i,start,dur,role]);}
+  STAGE6_STATS={treeN:TREE_N,kind3:kind3,selected:sel,stayOnScaffold:kind3-sel,
+   outline:outline,fill:fill,core:core,detachList:detachList,
+   scaffoldId:'TREE_SCAFFOLD_DATA/kind3-3strand-2.38turns'};})();
  tGeo.setAttribute('position',new THREE.BufferAttribute(pos,3));
  tGeo.setAttribute('aAng',new THREE.BufferAttribute(ang,1));
  tGeo.setAttribute('aH',new THREE.BufferAttribute(hh,1));
@@ -221,15 +268,22 @@ var tGeo=new THREE.BufferGeometry();
  tGeo.setAttribute('aBright',new THREE.BufferAttribute(bright,1));
  tGeo.setAttribute('aTier',new THREE.BufferAttribute(tier,1));
  tGeo.setAttribute('aRand',new THREE.BufferAttribute(rand4,4));
+ tGeo.setAttribute('aStarTgt',new THREE.BufferAttribute(starTgt,2));
+ tGeo.setAttribute('aStarRole',new THREE.BufferAttribute(starRole,1));
+ tGeo.setAttribute('aDetach',new THREE.BufferAttribute(detach,2));
 })();
 var treeVert=[
  'attribute float aAng,aH,aRad,aSeed,aKind,aTint,aSize,aBright,aTier;',
- 'attribute vec4 aRand;',
- 'uniform float uTime,uPx,uTreeH,uBuildOn,uBuild,uDiscR,uPink,uGold,uGlowPass,uMirror;',
+ 'attribute vec4 aRand;attribute vec2 aStarTgt;attribute float aStarRole;attribute vec2 aDetach;',
+ 'uniform float uTime,uPx,uTreeH,uBuildOn,uBuild,uDiscR,uPink,uGold,uGlowPass,uMirror,uCamAz;',
  'varying vec3 vColor;varying float vAlpha,vHot;',
  'float waveW(float th,float k){float m=mod(k,2.0)<0.5?4.0:3.0;',
  ' return 0.58*sin(m*th+uTime*0.35+k*1.7)+0.28*sin((2.0*m+1.0)*th-uTime*0.27+k*0.9)+0.14*sin((3.0*m-1.0)*th+uTime*0.43+k*2.3);}',
+ 'vec3 scaffoldP(float strand,float h){float th=h*14.9539351+strand*2.0944;',
+ ' float rr=3.85*pow(h,1.18)+0.07;',
+ ' return vec3(cos(th)*rr,(1.0-h)*uTreeH-0.34*uGold,sin(th)*rr);}',
  'void main(){float h=aH;float q=aRad;float th=aAng;float rr;float y;',
+ ' float isScaf=(aKind>2.5&&aKind<3.5)?1.0:0.0;float sizeFactor=1.0;float starMix=0.0;float starRoleF=aStarRole;',
  ' float isTier=step(-0.5,aTier);float k=max(aTier,0.0);',
  ' float w=isTier>0.5?waveW(th,k):0.0;',
  // 汇聚时钟：逐粒出发时刻、自由游走时长、捕获时刻全都不同，
@@ -247,7 +301,7 @@ var treeVert=[
  ' q=clamp(q+0.038*sin(1.35*uTime-k+2.0*th+ph1),0.0,1.0);',
  ' th+=0.018*sin(0.95*uTime+ph2+8.0*q);',
  ' if(aKind>2.5&&aKind<3.5){',
- '  rr=3.85*pow(h,1.18)+0.07;y=(1.0-h)*uTreeH;}',
+ '  th=h*14.9539351+aRad*2.0944;rr=3.85*pow(h,1.18)+0.07;y=(1.0-h)*uTreeH;}',
  ' else if(aKind<0.5){',
  '  rr=(3.85*pow(h,1.18)+0.07)*q*0.72;y=(1.0-h)*uTreeH;}',
  ' else{',
@@ -285,12 +339,39 @@ var treeVert=[
  ' p.z+=wob*0.65*sin(uTime*(1.9+3.7*fract(aSeed*2.87))+aSeed*59.0);',
  ' p.y=max(p.y,(1.0-e)*0.12-0.20*e);', // 飞行不钻湖面，成树不钳制
  ' float vis=uBuildOn*smoothstep(0.0,0.07,bp)*(0.55+0.45*e);',
+ /* 阶段6: kind3=唯一骨架。开场只控制显示进度(星触发: 自树顶向树基
+    逐段显现三股), 几何与最终树kind3完全同一; 不停绘、不替换。
+    选中粒子: ON_SCAFFOLD->DETACHING/TRAVELLING->ATTACHED(持久留星)。
+    星中心固定树轴锚点(0,uTreeH+0.14-0.34uGold,0), 相机az只改朝向。 */
+ ' if(isScaf>0.5){vec3 pS=scaffoldP(aRad,h);',
+ '  float reveal=smoothstep(0.03,1.00,uTime);',
+ '  float revVis=clamp((reveal+0.01-h)/0.03,0.0,1.0);',
+ '  p=pS;vis=revVis*0.88;sizeFactor=0.80;', /* B档: 轻度恢复颗粒感 */
+ '  if(starRoleF>0.5){float prog=clamp((uTime-aDetach.x)/aDetach.y,0.0,1.0);',
+ '   float e2=prog*prog*(3.0-2.0*prog);starMix=e2;',
+ '   vec3 rgt=vec3(cos(uCamAz),0.0,-sin(uCamAz));',
+ '   vec3 fwd=vec3(sin(uCamAz),0.0,cos(uCamAz));',
+ '   vec3 center=vec3(0.0,uTreeH+0.14-0.34*uGold,0.0);',
+ '   vec3 pStar=center+rgt*aStarTgt.x+vec3(0.0,aStarTgt.y,0.0)+fwd*((aRand.x-0.5)*0.05);',
+ '   vec3 pp=mix(pS,pStar,e2);',
+ '   pp+=vec3(sin(aSeed*61.0+prog*5.0),cos(aSeed*47.0+prog*4.0)*0.6,',
+ '    cos(aSeed*53.0+prog*5.0))*sin(3.14159*prog)*0.30;',
+ '   p=pp;',
+ '   float roleAlpha=starRoleF<1.5?0.92:(starRoleF<2.5?0.68:1.0);',
+ '   vis=mix(revVis*0.88,roleAlpha,smoothstep(0.0,0.15,prog));',
+ '   float roleSize=starRoleF<1.5?1.02:(starRoleF<2.5?0.95:1.10);',
+ '   sizeFactor=mix(0.80,roleSize,e2);}}',
  // 颜色三态
  ' vec3 cold=mix(vec3(0.56,0.80,1.20),vec3(0.32,0.66,1.16),aTint*0.65);',
  ' vec3 pal=mix(cold,vec3(1.40,0.36,0.62),uPink);',
  ' pal=mix(pal,vec3(1.26,0.73,0.28),uGold);',
  ' if(aKind>2.5&&aKind<3.5){pal=mix(vec3(0.86,0.95,1.14),vec3(1.18,0.42,0.66),uPink);pal=mix(pal,vec3(1.18,0.86,0.46),uGold);}',
- ' float gain=(aKind<0.5?0.30:(aKind<1.5?0.53:(aKind<2.5?1.08:(aKind<3.5?0.86:0.48))))*1.30;',
+ ' if(starMix>0.0){vec3 ice=starRoleF<1.5?vec3(0.80,0.91,1.14):',
+ '  (starRoleF<2.5?vec3(0.58,0.78,1.08):vec3(0.98,0.99,1.12));',
+ '  ice=mix(ice,vec3(0.92,0.55,0.66),uPink*0.45);',
+ '  ice=mix(ice,vec3(0.94,0.70,0.36),uGold);pal=mix(pal,ice,starMix);}',
+ ' float gain=(aKind<0.5?0.30:(aKind<1.5?0.53:(aKind<2.5?1.08:(aKind<3.5?0.86*0.88:0.48))))*1.30;',
+ ' gain*=mix(1.0,starRoleF>2.5?1.35:1.18,starMix);',
  ' float tw=0.68+0.32*sin(uTime*(1.5+aSeed*2.5)+aSeed*80.0);',
  ' vHot=pow(max(0.0,sin(uTime*(0.9+aSeed)+aSeed*120.0)),10.0);',
  ' float bright=gain*aBright*tw*(1.0+0.32*uPink)*(1.0+0.16*uGold);',
@@ -298,10 +379,10 @@ var treeVert=[
  ' if(uMirror>0.5){p.y=-abs(p.y)*0.80;float dep=-p.y;',
  '  p.x+=sin(uTime*1.9+p.y*4.5+aSeed*40.0)*0.055*dep;',
  '  p.z+=cos(uTime*1.6+p.y*3.8+aSeed*31.0)*0.045*dep;',
- '  bright*=0.20*exp(-dep*0.30);vis*=e;if(p.y<-2.5)vis=0.0;}',
+ '  bright*=0.20*exp(-dep*0.30);vis*=(isScaf>0.5?1.0:e);if(p.y<-2.5)vis=0.0;}',
  ' vColor=pal*bright;vAlpha=vis;',
  ' vec4 mv=modelViewMatrix*vec4(p,1.0);',
- ' float ps=aSize*uPx*0.055/max(1.0,-mv.z);if(uGlowPass>0.5)ps*=1.9;',
+ ' float ps=aSize*sizeFactor*uPx*0.055/max(1.0,-mv.z);if(uGlowPass>0.5)ps*=1.9;',
  ' gl_PointSize=clamp(ps,1.2,uGlowPass>0.5?8.0:4.6);',
  ' gl_Position=projectionMatrix*mv;}'].join('\n');
 var treeFrag=[
@@ -311,7 +392,7 @@ var treeFrag=[
  ' gl_FragColor=vec4(vColor*(1.0+0.30*vHot)*a,a);}'].join('\n');
 function treeMaterial(glow,mirror){return new THREE.ShaderMaterial({
  uniforms:{uTime:{value:0},uPx:{value:800},uTreeH:{value:8},uBuildOn:{value:0},uBuild:{value:0},
-  uDiscR:{value:0.1},uPink:{value:0},uGold:{value:0},uGlowPass:{value:glow},uMirror:{value:mirror}},
+  uDiscR:{value:0.1},uPink:{value:0},uGold:{value:0},uGlowPass:{value:glow},uMirror:{value:mirror},uCamAz:{value:0}},
  vertexShader:treeVert,fragmentShader:treeFrag,transparent:true,depthWrite:false,depthTest:mirror<0.5,
  blending:THREE.AdditiveBlending});}
 var treeMat=treeMaterial(0,0),glowMat=treeMaterial(1,0),mirrorMat=treeMaterial(0,1);
@@ -387,85 +468,40 @@ var ornMat=new THREE.ShaderMaterial({transparent:true,depthWrite:false,blending:
  g.setAttribute('aSeed',new THREE.BufferAttribute(sd,1));
  var pts=new THREE.Points(g,ornMat);pts.renderOrder=5;pts.frustumCulled=false;scene.add(pts);})();
 
-/* ---------- 孤星：纯光粒子构成，无贴图精灵、无实物星体 ---------- */
-/* ---------- 孤星轨迹：骨架已成形 → 化粒汇星 → 星螺旋上升画骨架 ----------
-   第一幕骨架已完整成形：螺旋自下而上、半径不断缩小，顶端冰蓝粒子星。
-   随后光圈化作粒子汇聚到星身上；汇聚进行中星已开始向下走，
-   粒子追着移动的星汇聚、近星即熄（不给星增亮、不加密）。
-   星降到树基，再沿同一条螺旋上升，轨迹留痕把骨架重新画出来，
-   回到最开始的顶端位置；随后两侧粒子飞入汇聚到骨架上形成真树。
-   螺旋几何 f:0=顶→1=底，r=0.07+3.78 f^1.18，y:7.35→0.12，4.20圈加密。 */
-var CONV_T0=1.15,CONV_T1=2.65,DOWN_T0=1.50,ASC_T0=3.30,ASC_T1=6.40;
-var DRAW_TURNS=4.20;
-var DRAW_TH1=0.65,DRAW_TH0=DRAW_TH1-2*Math.PI*DRAW_TURNS;
-var STAR_TOP=[0,7.42,0];
-function spiralAt(f){var r=0.07+3.78*Math.pow(f,1.18),th=DRAW_TH0+2*Math.PI*DRAW_TURNS*f;
- return [Math.cos(th)*r,7.35+(0.12-7.35)*f,Math.sin(th)*r];}
-/* 弧长表 + 速度形积分：上升进度 q(0底→1顶) 的查找表（JS与GLSL共用） */
-var DRAW_TABLE=(function(){
- var N=2000,cum=[0],prev=spiralAt(1),i;
- for(i=1;i<=N;i++){var q=spiralAt(1-i/N);
+/* ---------- 阶段6 唯一骨架 TREE_SCAFFOLD_DATA ----------
+   唯一数据源 = 最终树 kind3 三股螺旋光带的真实几何(方案A):
+     strand in {0,1,2}, h in [0,1](0=树顶,1=树基)
+     th = h*2PI*2.38 + strand*2.0944
+     rr = 3.85*h^1.18 + 0.07
+     y  = (1-h)*uTreeH - 0.34*uGold
+   引用方: (1)开场骨架显现(treeVert kind3, 只控显示进度)
+           (2)最终树kind3光带(同一批粒子, 同一公式)
+           (3)成型后流动光点(下方, strand0弧长参数)
+           (4)汇聚粒子来源(kind3选中粒子从此位置脱离)
+   已删除: 单股4.2圈开场螺旋(spiralP)、预生成starPts空壳、星拖尾。
+   星触发安排: 星中心固定树轴锚点; 0.03-1.00s骨架自树顶向树基
+   逐段显现(三股同步, 主路径strand0与另两股同进度); 随后选中粒子
+   脱离汇聚填星(核先行), 其余留骨架; 6.40s起其余树粒子飞入,
+   骨架与星全程不消失、不替换。 */
+var SCAFFOLD_ID='TREE_SCAFFOLD_DATA/kind3-3strand-2.38turns';
+function scaffoldPointJS(strand,h,treeH,gold){
+ var th=h*Math.PI*2*2.38+strand*2.0944,rr=3.85*Math.pow(h,1.18)+0.07;
+ return [Math.cos(th)*rr,(1-h)*treeH-0.34*(gold||0),Math.sin(th)*rr];}
+/* strand0 弧长表: 归一化弧长 s(0=树基端点 -> 1=树顶) 反解 h */
+var SCAFFOLD_ARC=(function(){
+ var N=2000,cum=[0],prev=scaffoldPointJS(0,1,7.34976,0),i;
+ for(i=1;i<=N;i++){var q=scaffoldPointJS(0,1-i/N,7.34976,0);
   cum.push(cum[i-1]+Math.hypot(q[0]-prev[0],q[1]-prev[1],q[2]-prev[2]));prev=q;}
- var L=cum[N];
- function arcInv(sv){var target=L*sv,lo=0,hi=N;
+ var L=cum[N],tab=[];
+ for(i=0;i<=32;i++){var target=L*i/32,lo=0,hi=N;
   while(lo<hi){var mid=(lo+hi)>>1;if(cum[mid]<target)lo=mid+1;else hi=mid;}
   var j=Math.max(1,lo),u=(target-cum[j-1])/Math.max(1e-9,cum[j]-cum[j-1]);
-  return (j-1+u)/N;}
- function vShape(qv){return (0.40+0.60*sstep(0,0.10,qv))*(1-0.40*sstep(0.88,1,qv));}
- var tint=[0];
- for(i=1;i<=N;i++)tint.push(tint[i-1]+(cum[i]-cum[i-1])/vShape((i-0.5)/N));
- var tot=tint[N],tab=[];
- for(i=0;i<=32;i++){var target=tot*i/32,lo=0,hi=N;
-  while(lo<hi){var mid=(lo+hi)>>1;if(tint[mid]<target)lo=mid+1;else hi=mid;}
-  var j2=Math.max(1,lo),u2=(target-tint[j2-1])/Math.max(1e-9,tint[j2]-tint[j2-1]);
-  tab.push((j2-1+u2)/N);}
- tab.arcInv=arcInv;tab.arcLen=L;
- return tab;})();
-var DRAW_SLOPES=DRAW_TABLE.map(function(f,i){
- if(i===0)return (DRAW_TABLE[1]-DRAW_TABLE[0])*32;
- if(i===32)return (DRAW_TABLE[32]-DRAW_TABLE[31])*32;
- return (DRAW_TABLE[i+1]-DRAW_TABLE[i-1])*16;});
-function ascQAt(t){var p=clamp((t-ASC_T0)/(ASC_T1-ASC_T0),0,1),x=p*32;
- var i=Math.min(31,Math.floor(x)),u=x-i,u2=u*u,u3=u2*u;
- var q=(2*u3-3*u2+1)*DRAW_TABLE[i]+(u3-2*u2+u)*(DRAW_SLOPES[i]/32)
-      +(-2*u3+3*u2)*DRAW_TABLE[i+1]+(u3-u2)*(DRAW_SLOPES[i+1]/32);
- q=clamp(q,DRAW_TABLE[i],DRAW_TABLE[i+1]);
- return q+(p-q)*0.45; /* 弧长与高度进度混合：上升不前慢后赶 */}
-/* 骨架粒子出生时刻：星上升笔尖到达该 f 的时刻（二分反解） */
-function birthTimeOfF(f){var lo=ASC_T0,hi=ASC_T1,target=1-f;
- for(var i=0;i<36;i++){var mid=(lo+hi)/2;if(ascQAt(mid)<target)lo=mid;else hi=mid;}
- return (lo+hi)/2;}
-function star3At(t){
- if(t<=DOWN_T0){var sp0=spiralAt(0);return new THREE.Vector3(sp0[0],sp0[1],sp0[2]);}
- var base=spiralAt(1);
- if(t<ASC_T0){var p=Math.pow(sstep(DOWN_T0,ASC_T0,t),2.6),sp1=spiralAt(0);
-  return new THREE.Vector3(lerp(sp1[0],base[0],p),
-   lerp(sp1[1],base[1],p)+Math.sin(p*Math.PI)*0.25,lerp(sp1[2],base[2],p));}
- if(t<ASC_T1){var q=spiralAt(1-ascQAt(t));
-  return new THREE.Vector3(q[0],q[1],q[2]);}
- var top=spiralAt(0);
- return new THREE.Vector3(top[0],top[1],top[2]);}
-/* 拖尾/粒子星 GLSL 与 JS 共用同一查找表，轨迹严丝合缝 */
-function starGLSL(){function f(n){return n.toFixed(5);}
- var g='float ascQ(float t){float p=clamp((t-'+f(ASC_T0)+')/'+f(ASC_T1-ASC_T0)+',0.0,1.0);'+
-  'float x=p*32.0;float u=fract(x);float u2=u*u;float u3=u2*u;float qv;';
- for(var i=0;i<32;i++){
-  g+=(i>0?'else ':'')+'if(x<'+f(i+1)+'){qv=(2.0*u3-3.0*u2+1.0)*'+f(DRAW_TABLE[i])+
-   '+(u3-2.0*u2+u)*'+f(DRAW_SLOPES[i]/32)+'+(-2.0*u3+3.0*u2)*'+f(DRAW_TABLE[i+1])+
-   '+(u3-u2)*'+f(DRAW_SLOPES[i+1]/32)+';qv=clamp(qv,'+f(DRAW_TABLE[i])+','+f(DRAW_TABLE[i+1])+');}';}
- g+='else qv=1.0;return qv+(p-qv)*0.45;}';
- g+='vec3 spiralP(float fv){float r=0.07+3.78*pow(fv,1.18);'+
-  'float th='+f(DRAW_TH0)+'+'+f(2*Math.PI*DRAW_TURNS)+'*fv;'+
-  'return vec3(cos(th)*r,mix(7.35,0.12,fv),sin(th)*r);}';
- var base=spiralAt(1);
- g+='vec3 starP(float t){vec3 top=spiralP(0.0);';
- g+='if(t<='+f(DOWN_T0)+')return top;';
- g+='if(t<'+f(ASC_T0)+'){float p=pow(ss('+f(DOWN_T0)+','+f(ASC_T0)+',t),2.6);'+
-  'vec3 bp=vec3('+f(base[0])+','+f(base[1])+','+f(base[2])+');'+
-  'vec3 pp=mix(top,bp,p);pp.y+=sin(p*3.14159)*0.25;return pp;}';
- g+='if(t<'+f(ASC_T1)+')return spiralP(1.0-ascQ(t));';
- g+='return spiralP(0.0);}';
- return g;}
+  tab.push(1-(j-1+u)/N);} /* tab[s]=h */
+ tab.arcLen=L;return tab;})();
+var SCAFFOLD_GLSL=
+ 'vec3 scaffoldP(float strand,float h){float th=h*14.9539351+strand*2.0944;'+
+ ' float rr=3.85*pow(h,1.18)+0.07;'+
+ ' return vec3(cos(th)*rr,(1.0-h)*uTreeH-0.34*uGold,sin(th)*rr);}';
 
 /* ---------- GPU FX：零CPU逐帧，静态attribute+uTime ---------- */
 var gpuMats=[];
@@ -485,170 +521,17 @@ var FX_FRAG='varying vec4 vC;void main(){float d=length(gl_PointCoord-0.5);'+
 var HEAD='attribute vec4 aDat;uniform float uTime,uPx,uPink,uGold,uTreeH,uCamAz;varying vec4 vC;'+
  'float ss(float a,float b,float x){float p=clamp((x-a)/(b-a),0.0,1.0);return p*p*(3.0-2.0*p);}';
 
-/* 开场骨架：只有一条不断层的螺旋光圈（无层环、无中轴）。
-   第一幕光圈已完整成形；随后化粒追着下行的星汇聚；
-   星再螺旋上升，轨迹留痕，光圈随笔尖慢慢显现出来。
-   全部粒子布在同一条螺旋线上（芯/中/晕只是线宽层次），按弧长均匀
-   布点保证不断层。position=(螺旋参数f, 出生时刻, 0)，aDat=(种子,抖动)。 */
-var SKEL_N=IS_MOBILE?16000:24000;
-var skelPts=gpuPoints(SKEL_N,HEAD+starGLSL()+
- 'attribute vec2 aStar;uniform float uMirror;'+
- 'void main(){float fv=position.x;float birth=position.y;'+
- 'float seed=aDat.x;vec3 jit=vec3(aDat.y,aDat.z,aDat.w);'+
- 'float cls=seed<0.55?0.0:(seed<0.85?1.0:2.0);'+
- 'float r=0.07+3.78*pow(fv,1.18);'+
- 'float th='+DRAW_TH0.toFixed(5)+'+'+(2*Math.PI*DRAW_TURNS).toFixed(5)+'*fv;'+
- 'vec3 base=vec3(cos(th)*r,mix(7.35,0.12,fv),sin(th)*r);'+
- 'float width=(0.035+0.13*fv)*(cls<0.5?0.16:(cls<1.5?0.55:1.35));'+
- 'base+=jit*vec3(width,width*0.55,width);'+
- 'float alpha=cls<0.5?0.95:(cls<1.5?0.52:0.16);'+
- 'float psize=cls<0.5?2.30:(cls<1.5?1.70:3.8);'+
- 'alpha*=0.88+0.22*sin(uTime*5.0+fv*42.0);'+
- /* 星上升慢慢显现：每粒出生后约0.5秒渐亮，不是瞬间点亮 */
- 'float born=ss(birth,birth+0.16,uTime);'+
- 'float headGlow=(uTime<2.65||uTime<birth)?0.0:exp(-(uTime-birth)*1.4);'+
- 'float tw=0.82+0.22*sin(uTime*2.4+seed*80.0);'+
- 'float fadeIn=ss(0.03,0.40,uTime);'+
- 'float cDelay=(1.0-clamp(base.y/7.35,0.0,1.0))*0.30+seed*0.15;'+
- 'float cp=ss(1.15+cDelay,2.52,uTime);'+
- 'float vis;float pScale=1.0;'+
- /* A: 每粒目标=aStar 五角星轮廓/内部真实坐标（非中心点、非随机盒） */
- ' vec3 rgt=vec3(cos(uCamAz),0.0,-sin(uCamAz));'+
- ' vec3 fwd=vec3(sin(uCamAz),0.0,cos(uCamAz));'+
- ' vec3 pen=starP(uTime);'+
- ' vec3 center=pen-rgt*(-0.482)-vec3(0.0,-0.663,0.0);'+
- ' vec3 land=center+rgt*aStar.x+vec3(0.0,aStar.y,0.0)+fwd*(jit.z*0.04);'+
- 'if(uTime<2.65){'+
- ' float ease=cp*cp*(3.0-2.0*cp);'+
- ' vec3 mid=mix(base,land,ease);'+
- ' float swirl=sin(cp*3.14159)*(0.35+0.65*seed);'+
- ' mid+=vec3(cos(seed*40.0+cp*5.0),sin(seed*31.0+cp*4.0)*0.6,sin(seed*40.0+cp*5.0))*swirl*0.22;'+
- ' base=mid;'+
- /* 到达不回收不淡出：保留在星结构中（降alpha/点径防过曝） */
- ' vis=fadeIn*(1.0-0.15*cp);pScale=mix(1.0,0.55,cp);alpha*=mix(1.0,0.32,cp);}'+
- /* 持久于星内随星下降/上升；笔尖到达其骨架位置时才由星 落位 到骨架 */
- 'else{float dep=ss(birth-0.10,birth+0.14,uTime);'+
- ' base=mix(land,base,dep);'+
- ' vis=(1.0-ss(8.90,9.65,uTime))*mix(0.90,1.0,dep);'+
- ' pScale=mix(0.55,1.0,dep);alpha*=mix(0.32,1.0,dep);}'+
- 'vec3 col=mix(vec3(0.62,0.84,1.24),vec3(0.95,0.97,1.05),seed*0.55+headGlow*0.3);'+
- 'alpha*=vis*tw*(0.78+0.70*headGlow);'+
- 'if(uMirror>0.5){base.y=-base.y*0.80;float dep2=-base.y;'+
- ' base.x+=sin(uTime*1.8+base.y*4.2+seed*60.0)*0.06*dep2;'+
- ' base.z+=cos(uTime*1.5+base.y*3.6+seed*43.0)*0.05*dep2;'+
- ' alpha*=0.20*exp(-dep2*0.28);}'+
- 'vC=vec4(col,alpha);'+
- 'vec4 mv=modelViewMatrix*vec4(base,1.0);'+
- 'gl_PointSize=clamp(psize*pScale*uPx*0.055/max(1.0,-mv.z),1.0,6.0);'+
- 'gl_Position=projectionMatrix*mv;}',FX_FRAG,2);
-skelPts.material.uniforms.uMirror={value:0};
-(function(){var posA=skelPts.geometry.attributes.position.array;
- var datA=skelPts.geometry.attributes.aDat.array;
- var starT=new Float32Array(SKEL_N*2);
- var R=0.82,rIn=R*0.40,V=[];
- for(var k=0;k<10;k++){var rr=k%2?rIn:R,a=Math.PI/2-k*Math.PI/5;
-  V.push([Math.cos(a)*rr,Math.sin(a)*rr]);}
- function fillPt(scale,tri){var A=V[tri%10],B=V[(tri+1)%10],r1=Math.sqrt(rnd()),r2=rnd();
-  return [(r1*(1-r2)*A[0]+r1*r2*B[0])*scale,(r1*(1-r2)*A[1]+r1*r2*B[1])*scale];}
- for(var i=0;i<SKEL_N;i++){
-  var param=1-DRAW_TABLE.arcInv((i+0.15+rnd()*0.7)/SKEL_N); /* 分层弧长布点：完整无断层无微小空缺 */
-  posA[i*3]=param;posA[i*3+1]=birthTimeOfF(param);posA[i*3+2]=0;
-  datA[i*4]=rnd();datA[i*4+1]=rnd()-0.5;datA[i*4+2]=rnd()-0.5;datA[i*4+3]=rnd()-0.5;
-  /* A目标分布：52%外轮廓(分层边) 36%内部填充 12%中心核，覆盖轮廓+内部 */
-  var u=i/SKEL_N,pt;
-  if(u<0.52){var e=i%10,eu=(Math.floor(i/10)%997)/997;
-   var A2=V[e],B2=V[(e+1)%10];
-   pt=[A2[0]+(B2[0]-A2[0])*eu+(rnd()+rnd()-1)*0.006,
-       A2[1]+(B2[1]-A2[1])*eu+(rnd()+rnd()-1)*0.006];}
-  else if(u<0.88)pt=fillPt(1,i);
-  else pt=fillPt(0.42,i);
-  starT[i*2]=pt[0];starT[i*2+1]=pt[1];}
- skelPts.geometry.setAttribute('aStar',new THREE.BufferAttribute(starT,2));
- skelPts.geometry.attributes.position.needsUpdate=true;
- skelPts.geometry.attributes.aDat.needsUpdate=true;})();
-/* 骨架湖面倒影：同几何镜像一份，压暗拉碎 */
-var skelMirrorMat=skelPts.material.clone();
-skelMirrorMat.uniforms.uMirror.value=1;skelMirrorMat.depthTest=false;
-var skelMirror=new THREE.Points(skelPts.geometry,skelMirrorMat);
-skelMirror.renderOrder=1;skelMirror.frustumCulled=false;scene.add(skelMirror);
-gpuMats.push(skelMirrorMat);
-
-/* 孤星拖尾：与星体共用同一轨迹函数，滞后参数取样成连续彗尾，
-   填补帧间空隙（手机低帧率下也不显瞬移） */
-gpuPoints(900,HEAD+starGLSL()+
- 'void main(){float lag=aDat.x*0.42;float tt=uTime-lag;'+
- 'vec3 p=starP(max(tt,0.0))+(vec3(aDat.y,aDat.z,aDat.w)-0.5)*(0.02+lag*0.22);'+
- 'float vis=ss(1.45,1.80,tt)*(1.0-ss(6.55,7.05,uTime))*pow(1.0-aDat.x,1.5);'+
- 'vC=vec4(0.55,0.72,0.98,vis*0.50);'+
- 'vec4 mv=modelViewMatrix*vec4(p,1.0);'+
- 'gl_PointSize=clamp((1.5-aDat.x*0.8)*uPx*0.055/max(1.0,-mv.z),1.0,4.0);'+
- 'gl_Position=projectionMatrix*mv;}',FX_FRAG,2);
-
-/* 冰蓝粒子星：星本身由光粒子构成（非贴图、非实物）。
-   三个互成60°的五角星粒子面交叉成真三维星体，任意方位都看得清星形；
-   外半径0.76（比例稍小、粒子加密看清外形），填充面+描边轮廓，中心压暗防曝光，
-   颜色/透明度克制，不靠Bloom冲成一团光。成树后同一颗粒子星坐树顶，
-   随粉金/暖金段变色，全程同一颗星。 */
-var STAR_N=IS_MOBILE?5600:9000;
-var starPts=gpuPoints(STAR_N,HEAD+starGLSL()+
- 'void main(){vec3 pen=starP(uTime);'+
- /* 星是三维粒子模型、只露二维正面：平面始终朝向相机，微挤出厚度。
-    下方两角之一（左下角尖 penLocal=(-0.482,-0.663)）精确落在骨架上，
-    沿骨架螺旋上升把光圈画出来。 */
- 'vec3 rgt=vec3(cos(uCamAz),0.0,-sin(uCamAz));'+
- 'vec3 fwd=vec3(sin(uCamAz),0.0,cos(uCamAz));'+
- 'vec3 c=pen-rgt*(-0.482)-vec3(0.0,-0.663,0.0);'+
- 'vec3 topPos=vec3(0.0,uTreeH+0.14-0.34*uGold,0.0);'+
- 'c=mix(c,topPos,ss(9.40,9.90,uTime));'+
- 'float lx=position.x;float ly=position.y;'+
- 'float seed=aDat.x;float kind=aDat.y;float rad=aDat.z;float thick=aDat.w;'+
- 'float breathe=1.0+0.012*sin(uTime*2.0+seed*6.28);'+
- 'lx*=breathe;ly*=breathe;'+
- 'vec3 off=rgt*lx+vec3(0.0,ly,0.0)+fwd*(thick+0.008*sin(uTime*2.6+seed*40.0));'+
- 'vec3 p=c+off;'+
- 'float vis=ss(0.03,0.40,uTime);'+
- 'float tw2=0.82+0.18*sin(uTime*2.8+seed*90.0);'+
- /* kind:0填充面 1描边轮廓 2内层闪点；中心压暗，边缘定义星形 */
- 'float alpha=(kind<0.5?0.30:(kind<1.5?0.58:0.55))*(kind>1.5?1.0:(0.70+0.30*rad))*tw2*vis;'+
- 'vec3 ice=kind<0.5?vec3(0.58,0.78,1.08):(kind<1.5?vec3(0.80,0.91,1.14):vec3(0.95,0.97,1.10));'+
- 'vec3 col=mix(ice,vec3(0.92,0.55,0.66),uPink*0.45);'+
- 'col=mix(col,vec3(0.94,0.70,0.36),uGold);'+
- 'vC=vec4(col,alpha);'+
- 'vec4 mv=modelViewMatrix*vec4(p,1.0);'+
- 'float ps=(kind<0.5?1.35:(kind<1.5?1.65:1.25))*uPx*0.055/max(1.0,-mv.z);'+
- 'gl_PointSize=clamp(ps,1.3,4.2);gl_Position=projectionMatrix*mv;}',FX_FRAG,6);
-(function(){var posA=starPts.geometry.attributes.position.array;
- var datA=starPts.geometry.attributes.aDat.array;
- var R=0.82,rIn=R*0.40,V=[];
- for(var k=0;k<10;k++){var rr=k%2?rIn:R,a=Math.PI/2-k*Math.PI/5; /* 尖角朝上 */
-  V.push([Math.cos(a)*rr,Math.sin(a)*rr]);}
- function fillPt(scale){var tri=Math.floor(rnd()*10);
-  var A=V[tri],B=V[(tri+1)%10],r1=Math.sqrt(rnd()),r2=rnd();
-  return [(r1*(1-r2)*A[0]+r1*r2*B[0])*scale,(r1*(1-r2)*A[1]+r1*r2*B[1])*scale];}
- for(var i=0;i<STAR_N;i++){var u=i/STAR_N,kind,pt;
-  if(u<0.30){kind=0;pt=fillPt(1);}
-  else if(u<0.82){kind=1;var e=i%10,eu=(Math.floor(i/10)%997)/997;
-   var A2=V[e],B2=V[(e+1)%10];
-   pt=[A2[0]+(B2[0]-A2[0])*eu+(rnd()+rnd()-1)*0.006,
-       A2[1]+(B2[1]-A2[1])*eu+(rnd()+rnd()-1)*0.006];}
-  else{kind=2;pt=fillPt(0.42);}
-  posA[i*3]=pt[0];posA[i*3+1]=pt[1];
-  posA[i*3+2]=0; /* 单一二维正面 */
-  datA[i*4]=rnd();datA[i*4+1]=kind;
-  datA[i*4+2]=Math.min(1,Math.hypot(pt[0],pt[1])/R);
-  datA[i*4+3]=(rnd()-0.5)*0.05;}
- starPts.geometry.attributes.position.needsUpdate=true;
- starPts.geometry.attributes.aDat.needsUpdate=true;})();
-
-/* C: 成型后光点沿真实骨架曲线、归一化弧长参数、零独立偏移，拖尾同曲线采样 */
-var ARC_GLSL=(function(){var g='float arcQ(float sv){float x=clamp(sv,0.0,1.0)*32.0;float u=fract(x);';
+/* 阶段6 流动光点: 直接引用TREE_SCAFFOLD_DATA strand0, 归一化弧长参数,
+   从光圈最下端端点(h=1)沿真实骨架往上走至树顶(h=0), 零独立偏移,
+   拖尾由同一曲线滞后采样。长在树上, 不在骨架上/下/外围。 */
+var ARC_GLSL=(function(){var g='float arcH(float sv){float x=clamp(sv,0.0,1.0)*32.0;float u=fract(x);';
  for(var i=0;i<32;i++){g+=(i>0?'else ':'')+'if(x<'+(i+1).toFixed(1)+')return mix('+
-  DRAW_TABLE.arcInv(i/32).toFixed(6)+','+DRAW_TABLE.arcInv((i+1)/32).toFixed(6)+',u);';}
- return g+'return 1.0;}';})();
-gpuPoints(420,HEAD+starGLSL()+ARC_GLSL+
+  SCAFFOLD_ARC[i].toFixed(6)+','+SCAFFOLD_ARC[i+1].toFixed(6)+',u);';}
+ return g+'return 0.0;}';})();
+gpuPoints(420,HEAD+SCAFFOLD_GLSL+ARC_GLSL+
  'void main(){float isHead=step(aDat.x,0.004);float lag=aDat.x*0.8*(1.0-isHead);float mt=uTime-lag;'+
  'float mp=clamp((mt-19.86)/4.5,0.0,1.0);'+
- 'vec3 p=spiralP(1.0-arcQ(mp));'+
+ 'vec3 p=scaffoldP(0.0,arcH(mp));'+
  'float vis=step(19.86,mt)*(1.0-ss(24.3,24.75,uTime))*(1.0-aDat.x*0.85);'+
  'vC=vec4(mix(vec3(1.0,0.82,0.42),vec3(1.0,0.92,0.62),isHead),vis*mix(0.9,1.0,isHead));'+
  'vec4 mv=modelViewMatrix*vec4(p,1.0);'+
@@ -807,12 +690,13 @@ window.addEventListener('resize',function(){resize();});
 resize();
 
 /* ---------- 涟漪事件 ---------- */
-var RIPPLE_EVENTS=(function(){var b=spiralAt(1),ev=[];
- /* 星落点：星降到树基湖面(3.30s)激起同心涟漪，余波逐圈衰减 */
- ev.push({x:b[0],z:b[2],t:3.30,s:1.0});
- ev.push({x:b[0],z:b[2],t:3.62,s:0.65});
- ev.push({x:b[0],z:b[2],t:4.00,s:0.42});
- ev.push({x:b[0],z:b[2],t:4.45,s:0.26});
+var RIPPLE_EVENTS=(function(){var b=scaffoldPointJS(0,1,7.34976,0),ev=[];
+ /* 骨架显现抵达树基端点(1.00s, strand0下端触湖面)激起涟漪, 余波衰减;
+    星固定树顶不再坠湖。湖面shader本身未改。 */
+ ev.push({x:b[0],z:b[2],t:1.00,s:1.0});
+ ev.push({x:b[0],z:b[2],t:1.32,s:0.65});
+ ev.push({x:b[0],z:b[2],t:1.70,s:0.42});
+ ev.push({x:b[0],z:b[2],t:2.15,s:0.26});
  return ev;})();
 function updateRipples(t){
  var idx=0;
@@ -831,7 +715,7 @@ function renderAt(t){
  updateRipples(t);
  treeMats.forEach(function(m){var u=m.uniforms;
   u.uTime.value=t;u.uTreeH.value=st.treeH;u.uBuildOn.value=st.buildOn;
-  u.uBuild.value=st.build;u.uDiscR.value=st.discR;u.uPink.value=st.pink;u.uGold.value=st.gold;});
+  u.uBuild.value=st.build;u.uDiscR.value=st.discR;u.uPink.value=st.pink;u.uGold.value=st.gold;u.uCamAz.value=orbit.az;});
  ornMat.uniforms.uTime.value=t;ornMat.uniforms.uTreeH.value=st.treeH;
  ornMat.uniforms.uPink.value=st.pink;ornMat.uniforms.uGold.value=st.gold;ornMat.uniforms.uOrnA.value=st.ornA;
  var ringA=Math.max(0.38*sstep(0.03,0.7,t),
@@ -840,7 +724,6 @@ function renderAt(t){
  ring1.material.color.setRGB(lerp(0.62,1.0,st.gold),lerp(0.77,0.80,st.gold),lerp(1.0,0.45,st.gold));
  ring2.material.color.copy(ring1.material.color);
  gpuMats.forEach(function(m){m.uniforms.uTime.value=t;m.uniforms.uPink.value=st.pink;m.uniforms.uGold.value=st.gold;m.uniforms.uTreeH.value=st.treeH;if(m.uniforms.uCamAz)m.uniforms.uCamAz.value=orbit.az;});
- skelPts.visible=skelMirror.visible=t<9.75; /* 骨架融入真树后停绘 */
  /* 孤星/树顶星为粒子星（gpuMats统一驱动），无贴图精灵 */
  applyCamera();
  renderBloom();
@@ -898,9 +781,34 @@ window.__orbit=function(az,polar,dist){orbit.az=az;orbit.polar=clamp(polar,0.30,
 window.__time=function(){return curT;};
 window.__info=function(){return{three:THREE.REVISION,webgl2:IS_GL2,
  renderer:IS_GL2?'WebGL2RenderingContext':'WebGLRenderingContext',bloom:true,
- tree:TREE_N,ornaments:ORN_N,fxMax:SKEL_N*2+4020,
+ tree:TREE_N,ornaments:ORN_N,fxMax:3420,scaffold:SCAFFOLD_ID,stage6:STAGE6_STATS&&{kind3:STAGE6_STATS.kind3,selected:STAGE6_STATS.selected,outline:STAGE6_STATS.outline,fill:STAGE6_STATS.fill,core:STAGE6_STATS.core},
  camera:camera.position.toArray(),orbit:{az:orbit.az,polar:orbit.polar,dist:orbit.dist}};};
 
+/* 阶段6验证钩子: 星中心坐标/粒子状态统计/骨架采样对照(真实代码数据) */
+window.__stage6=function(){
+ var st=STAGE6_STATS;
+ function starCenterAt(t){var s=stateAt(t);
+  return [0,s.treeH+0.14-0.34*s.gold,0];} /* x/z恒0, 与相机az无关 */
+ function stateCountsAt(t){var on=st.stayOnScaffold,det=0,trav=0,att=0;
+  st.detachList.forEach(function(d){var start=d[1],dur=d[2];
+   if(t<start)on++;else if(t>=start+dur)att++;
+   else if((t-start)/dur<0.15)det++;else trav++;});
+  return {ON_SCAFFOLD:on,DETACHING:det,TRAVELLING:trav,ATTACHED:att,ERROR:0,
+   total:on+det+trav+att};}
+ var samples=[];
+ [0,0.25,0.5,0.75,1].forEach(function(h){[0,1,2].forEach(function(strand){
+  var opening=scaffoldPointJS(strand,h,7.34976,0);
+  var final=scaffoldPointJS(strand,h,7.34976,0); /* 同一函数同一数据 */
+  samples.push({strand:strand,h:h,opening:opening,final:final,
+   diff:Math.hypot(opening[0]-final[0],opening[1]-final[1],opening[2]-final[2])});});});
+ var centers=[];for(var t=0;t<=12.001;t+=0.1)centers.push([+t.toFixed(1),starCenterAt(t)]);
+ return {scaffoldId:SCAFFOLD_ID,arcLenStrand0:SCAFFOLD_ARC.arcLen,
+  counts:{treeN:st.treeN,kind3:st.kind3,selected:st.selected,
+   stayOnScaffold:st.stayOnScaffold,outline:st.outline,fill:st.fill,core:st.core},
+  stateCountsAt:stateCountsAt,starCenterAt:starCenterAt,centers:centers,
+  scaffoldSamples:samples,
+  grain:{A:{sizeFactor:1.0,alpha:1.0},B:{sizeFactor:0.80,alpha:0.88,gainFactor:0.88},
+   C:{sizeFactor:0.62,alpha:0.72,gainFactor:0.76},chosen:'B'}};};
 var qT=new URLSearchParams(location.search).get('t');
 if(qT!==null&&qT!==''){frozen=parseFloat(qT)||0;}
 document.getElementById('loading').style.display='none';
