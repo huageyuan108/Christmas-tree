@@ -177,7 +177,7 @@ var tGeo=new THREE.BufferGeometry();
 (function(){
  var pos=new Float32Array(TREE_N*3),ang=new Float32Array(TREE_N),hh=new Float32Array(TREE_N),
  rad=new Float32Array(TREE_N),sd=new Float32Array(TREE_N),kind=new Float32Array(TREE_N),
- tint=new Float32Array(TREE_N),size=new Float32Array(TREE_N),bright=new Float32Array(TREE_N),tier=new Float32Array(TREE_N);
+ tint=new Float32Array(TREE_N),size=new Float32Array(TREE_N),bright=new Float32Array(TREE_N),tier=new Float32Array(TREE_N),rand4=new Float32Array(TREE_N*4);
  for(var i=0;i<TREE_N;i++){
   var u=i/TREE_N,kindV,tierV=-1,hV,angV=rnd()*Math.PI*2,radV=rnd();
   if(u<0.085){kindV=1;tierV=Math.floor(rnd()*7);radV=0.96+rnd()*0.04;hV=hb(tierV)+(rnd()-0.5)*0.012;}
@@ -192,6 +192,7 @@ var tGeo=new THREE.BufferGeometry();
   else{kindV=3;hV=rnd();var strand=Math.floor(rnd()*3);
    angV=hV*Math.PI*2*2.38+strand*2.0944+(rnd()-0.5)*0.05;radV=strand;}
   ang[i]=angV;hh[i]=clamp(hV,0,1);rad[i]=radV;sd[i]=rnd();kind[i]=kindV;
+  rand4[i*4]=rnd();rand4[i*4+1]=rnd();rand4[i*4+2]=rnd();rand4[i*4+3]=rnd();
   tint[i]=rnd();size[i]=kindV===2?1.6+rnd()*1.4:(kindV===3?1.0+rnd()*0.7:0.75+rnd()*0.8);
   bright[i]=0.75+rnd()*0.5;tier[i]=tierV;
  }
@@ -205,9 +206,11 @@ var tGeo=new THREE.BufferGeometry();
  tGeo.setAttribute('aSize',new THREE.BufferAttribute(size,1));
  tGeo.setAttribute('aBright',new THREE.BufferAttribute(bright,1));
  tGeo.setAttribute('aTier',new THREE.BufferAttribute(tier,1));
+ tGeo.setAttribute('aRand',new THREE.BufferAttribute(rand4,4));
 })();
 var treeVert=[
  'attribute float aAng,aH,aRad,aSeed,aKind,aTint,aSize,aBright,aTier;',
+ 'attribute vec4 aRand;',
  'uniform float uTime,uPx,uTreeH,uBuildOn,uBuild,uDiscR,uPink,uGold,uGlowPass,uMirror;',
  'varying vec3 vColor;varying float vAlpha,vHot;',
  'float waveW(float th,float k){float m=mod(k,2.0)<0.5?4.0:3.0;',
@@ -236,20 +239,23 @@ var treeVert=[
  '  rr*=1.0+0.10*uPink-0.07*uGold;',
  '  y=(1.0-h)*uTreeH+pow(q,1.45)*(0.15+0.46*uPink)*w*0.55;}',
  ' vec3 pTree=vec3(cos(th)*rr,y-0.34*uGold,sin(th)*rr);',
- // 两侧飞入：从屏幕左右两侧无规则汇聚到各自目标位，落地后转规则流动
- ' float side=fract(aSeed*13.73)<0.5?-1.0:1.0;',
- ' vec3 pSide=vec3(side*(8.5+3.5*fract(aSeed*5.31)),',
- '  pTree.y+(fract(aSeed*9.17)-0.5)*3.2,(fract(aSeed*3.97)-0.5)*6.5);',
- ' vec3 p=mix(pSide,pTree,e);',
+ // 两侧下方三维体积飞入：起点是左右下方深邃云团（与目标位置无关，
+ // 不是整棵树剪影平移叠加），经随机三维控制点贝塞尔曲线无规则汇聚
+ ' float side=aRand.x<0.5?-1.0:1.0;',
+ ' vec3 pSide=vec3(side*(5.5+5.5*aRand.y),0.15+2.6*aRand.z,(aRand.w-0.5)*13.0);',
+ ' vec3 c1=vec3(side*(2.5+4.5*fract(aSeed*3.71)),0.4+4.8*fract(aSeed*5.13),',
+ '  (fract(aSeed*7.37)-0.5)*11.0);',
+ ' vec3 c2=pTree+vec3(side*(0.8+2.6*fract(aSeed*9.43)),',
+ '  (fract(aSeed*4.19)-0.5)*3.4,(fract(aSeed*6.61)-0.5)*5.5);',
+ ' float ie=1.0-e;',
+ ' vec3 p=ie*ie*ie*pSide+3.0*ie*ie*e*c1+3.0*ie*e*e*c2+e*e*e*pTree;',
  ' float arc=sin(3.14159*e);',
  // 无规则游走：逐粒多频正弦叠加，包络 arc 保证起终点为零、精确落位
  ' float wob=arc*(1.0-reg);',
- ' p.x+=wob*0.85*sin(uTime*(1.7+2.3*fract(aSeed*3.13))+aSeed*61.0+e*9.0);',
- ' p.y+=arc*(0.45+0.65*fract(aSeed*4.71))',
- '  +wob*0.75*sin(uTime*(2.1+2.7*fract(aSeed*5.77))+aSeed*83.0+e*12.0);',
- ' p.z+=wob*1.05*sin(uTime*(1.3+2.9*fract(aSeed*7.91))+aSeed*47.0+e*7.0);',
- ' float sw=(1.0-e)*arc*side*(0.25+0.65*fract(aSeed*6.37));',
- ' float cs=cos(sw),sn=sin(sw);p.xz=mat2(cs,-sn,sn,cs)*p.xz;',
+ ' p.x+=wob*0.70*sin(uTime*(1.7+2.3*fract(aSeed*3.13))+aSeed*61.0+e*9.0);',
+ ' p.y+=wob*0.65*sin(uTime*(2.1+2.7*fract(aSeed*5.77))+aSeed*83.0+e*12.0);',
+ ' p.z+=wob*0.90*sin(uTime*(1.3+2.9*fract(aSeed*7.91))+aSeed*47.0+e*7.0);',
+ ' p.y=max(p.y,(1.0-e)*0.12-0.20*e);', // 飞行不钻湖面，成树不钳制
  ' float vis=uBuildOn*smoothstep(0.0,0.07,bp)*(0.55+0.45*e);',
  // 颜色三态
  ' vec3 cold=mix(vec3(0.56,0.80,1.20),vec3(0.32,0.66,1.16),aTint*0.65);',
