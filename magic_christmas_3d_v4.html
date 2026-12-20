@@ -139,6 +139,93 @@ var lakeMat=new THREE.ShaderMaterial({transparent:false,depthWrite:true,
  ' vec3 col=mix(vec3(0.030,0.060,0.130),vec3(0.008,0.018,0.052),smoothstep(2.0,60.0,r));',
  ' col=mix(col,vec3(0.10,0.045,0.075),uPink*0.45);',
  ' col=mix(col,vec3(0.09,0.06,0.03),uGold*0.4);',
+ // 真水波：多方向波叠加求解析梯度→法线扰动，镜面高光随波面流动
+ // （不是贴图亮片：亮纹由波面法线与视线/光向决定，随时间波动）
+ ' vec2 grad=vec2(0.0);',
+ ' grad+=vec2(0.83,0.55)*cos(dot(vP,vec2(0.83,0.55))*1.9-uTime*1.15)*0.055;',
+ ' grad+=vec2(-0.45,0.89)*cos(dot(vP,vec2(-0.45,0.89))*2.7-uTime*0.85)*0.042;',
+ ' grad+=vec2(0.97,-0.24)*cos(dot(vP,vec2(0.97,-0.24))*4.3-uTime*1.6)*0.026;',
+ ' grad+=vec2(0.20,-0.98)*cos(dot(vP,vec2(0.20,-0.98))*6.1-uTime*2.2)*0.016;',
+ ' grad+=vec2(-0.71,-0.70)*cos(dot(vP,vec2(-0.71,-0.70))*8.7-uTime*2.9)*0.009;',
+ // 星落点涟漪并入波面梯度：圆波 η∝sin(k(r-vt))/√r，法线随波前起伏
+ ' float ripGlow=0.0;',
+ ' for(int i=0;i<8;i++){vec4 rp=uRip[i];float age=uTime-rp.z;',
+ '  if(age>0.0&&age<7.0){vec2 dv=vP-rp.xy;float d=max(length(dv),0.001);float front=age*2.15;',
+ '   float ph=(d-front)*4.7;',
+ '   float amp=rp.w*exp(-abs(d-front)*0.82)*exp(-age*0.35)/(0.55+sqrt(d));',
+ '   grad+=(dv/d)*cos(ph)*amp*0.16;',
+ '   ripGlow+=pow(max(0.0,sin(ph)),3.0)*amp;',
+ '   float ph2=(d-front*0.70)*3.4;',
+ '   grad+=(dv/d)*cos(ph2)*amp*0.07;}}',
+ ' vec3 nrm=normalize(vec3(-grad.x,1.0,-grad.y));',
+ ' vec3 viewDir=normalize(vec3(-vP.x*0.04,1.0,0.85));',
+ ' vec3 lightDir=normalize(vec3(0.25,0.85,0.45));',
+ ' float spec=pow(max(dot(reflect(-lightDir,nrm),viewDir),0.0),90.0);',
+ ' float fres=pow(1.0-max(dot(nrm,viewDir),0.0),3.0);',
+ ' col+=vec3(0.35,0.50,0.78)*fres*0.35*exp(-r*0.02);',
+ ' col+=vec3(0.75,0.85,1.0)*spec*0.55*exp(-r*0.035);',
+ ' col+=vec3(0.10,0.16,0.28)*clamp(grad.x+grad.y,-0.2,0.2)*0.35*exp(-r*0.04);',
+ ' col+=vec3(0.65,0.80,1.0)*ripGlow*0.22;',
+ // 树底柔光（被波面法线打碎，不再是平滑贴图光斑）
+ ' vec3 glowCol=mix(vec3(0.45,0.65,1.0),vec3(1.0,0.72,0.35),uGold);',
+ ' glowCol=mix(glowCol,vec3(1.0,0.45,0.55),uPink*0.6);',
+ ' float broken=0.55+0.45*sin(vP.y*6.0-uTime*1.8+grad.x*38.0+sin(vP.x*7.0)*1.8);',
+ ' col+=glowCol*exp(-r*r*0.055)*0.20*uGlow*(0.6+0.4*broken);',
+ ' float streak=exp(-abs(vP.x+grad.x*6.0)*0.55)*exp(-max(vP.y,0.0)*0.10);',
+ ' col+=glowCol*streak*(0.08+0.22*broken)*uGlow;',
+ ' col+=vec3(0.10,0.45,0.34)*exp(-abs(vP.x+6.0+grad.y*8.0)*0.16)*exp(-r*0.03)*(0.20+0.35*broken)*0.20;',
+ ' col+=vec3(0.35,0.16,0.42)*exp(-abs(vP.x-7.0-grad.y*8.0)*0.14)*exp(-r*0.03)*0.14;',
+ ' gl_FragColor=vec4(col,1.0);}'].join('\n')});
+scene.add(new THREE.Mesh(new THREE.SphereGeometry(130,48,24),skyMat));
+
+/* ---------- 三层环形雪山（多频山脊） ---------- */
+function makeRidge(radius,baseH,amp,sd,cBase,cMid,cTop,snow){
+ var cols=480,rows=12,pos=[],col=[],idx=[],tops=[];
+ function ridgeH(th){
+  var r=0.30+0.34*Math.pow(Math.abs(Math.sin(9*th+sd)),1.4)+0.24*Math.pow(Math.abs(Math.sin(23*th+sd*2.1)),1.2)
+       +0.16*Math.abs(Math.sin(51*th+sd*3.7))+0.09*Math.abs(Math.sin(113*th+sd*5.3))+0.045*Math.abs(Math.sin(227*th+sd*7.9));
+  var dip=0.52+0.48*Math.abs(Math.sin(th));
+  return baseH+dip*amp*r;}
+ for(var i=0;i<=cols;i++)tops.push(ridgeH(i/cols*Math.PI*2));
+ for(var i2=0;i2<=cols;i2++){var th=i2/cols*Math.PI*2,top=tops[i2];
+  var slope=Math.abs(tops[Math.min(cols,i2+1)]-tops[Math.max(0,i2-1)]);
+  var x=Math.sin(th)*radius,z=Math.cos(th)*radius;
+  for(var r2=0;r2<=rows;r2++){var v=r2/rows;
+   var y=-0.6+(top+0.6)*Math.pow(v,1.35);
+   var rr=radius-(1-v)*3.2; // foothills lean toward lake, buried in fog
+   pos.push(Math.sin(th)*rr,y,Math.cos(th)*rr);
+   var snowLine=0.52+0.20*Math.sin(37*th+sd*3.0)+slope*0.55;
+   var c=cBase.clone().lerp(cMid,Math.min(1,v*1.6));
+   var sn=Math.max(0,Math.min(1,(v-snowLine)*3.2))*(1-Math.min(0.75,slope*1.5));
+   c.lerp(cTop,sn*snow);
+   var shade=0.78+0.34*Math.sin(th*2.0+sd)+0.18*Math.sin(61*th+v*9.0);
+   c.multiplyScalar(Math.max(0.45,shade));
+   col.push(c.r,c.g,c.b);}}
+ for(var a=0;a<cols;a++)for(var b=0;b<rows;b++){
+  var i0=a*(rows+1)+b,i1=(a+1)*(rows+1)+b;idx.push(i0,i1,i0+1,i1,i1+1,i0+1);}
+ var g=new THREE.BufferGeometry();
+ g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
+ g.setAttribute('color',new THREE.Float32BufferAttribute(col,3));
+ g.setIndex(idx);
+ var m=new THREE.Mesh(g,new THREE.MeshBasicMaterial({vertexColors:true,side:THREE.DoubleSide,fog:true}));
+ m.renderOrder=0;return m;
+}
+scene.add(makeRidge(66,2.6,11.0,0.7,new THREE.Color(0.05,0.08,0.15),new THREE.Color(0.13,0.20,0.34),new THREE.Color(0.42,0.55,0.72),0.95));
+scene.add(makeRidge(56,1.2,7.4,2.3,new THREE.Color(0.03,0.06,0.11),new THREE.Color(0.09,0.15,0.26),new THREE.Color(0.34,0.47,0.66),0.9));
+scene.add(makeRidge(47,0.7,4.0,4.1,new THREE.Color(0.02,0.04,0.08),new THREE.Color(0.06,0.10,0.18),new THREE.Color(0.26,0.38,0.56),0.82));
+
+/* ---------- 湖面：细波 + 星点碎光 + 8个二维圆波涟漪 η∝sin(k(r-vt))/√r · e^-α|r-vt| ---------- */
+var ripData=[];for(var ri=0;ri<8;ri++)ripData.push(new THREE.Vector4(0,0,-100,0));
+var lakeMat=new THREE.ShaderMaterial({transparent:false,depthWrite:true,
+ uniforms:{uTime:{value:0},uPink:{value:0},uGold:{value:0},uRip:{value:ripData},uGlow:{value:0}},
+ vertexShader:'varying vec2 vP;void main(){vP=position.xy;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}',
+ fragmentShader:[
+ 'varying vec2 vP;uniform float uTime,uPink,uGold,uGlow;uniform vec4 uRip[8];',
+ 'float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}',
+ 'void main(){float r=length(vP);',
+ ' vec3 col=mix(vec3(0.030,0.060,0.130),vec3(0.008,0.018,0.052),smoothstep(2.0,60.0,r));',
+ ' col=mix(col,vec3(0.10,0.045,0.075),uPink*0.45);',
+ ' col=mix(col,vec3(0.09,0.06,0.03),uGold*0.4);',
  // 细波光：多频正弦叠加并平滑，避免规则菱形/方形亮片与锯齿
  ' float wave=sin(vP.x*1.7+uTime*0.55+sin(vP.y*2.3-uTime*0.4)*1.9)*0.55',
  '  +sin(vP.y*1.35-uTime*0.45+sin(vP.x*1.1+uTime*0.3)*1.4)*0.45;',
@@ -367,9 +454,9 @@ var ornMat=new THREE.ShaderMaterial({transparent:true,depthWrite:false,blending:
    粒子追着移动的星汇聚、近星即熄（不给星增亮、不加密）。
    星降到树基，再沿同一条螺旋上升，轨迹留痕把骨架重新画出来，
    回到最开始的顶端位置；随后两侧粒子飞入汇聚到骨架上形成真树。
-   螺旋几何 f:0=顶→1=底，r=0.07+3.78 f^1.18，y:7.35→0.12，2.62圈。 */
+   螺旋几何 f:0=顶→1=底，r=0.07+3.78 f^1.18，y:7.35→0.12，4.20圈加密。 */
 var CONV_T0=1.15,CONV_T1=2.65,DOWN_T0=1.50,ASC_T0=3.30,ASC_T1=6.40;
-var DRAW_TURNS=2.62;
+var DRAW_TURNS=4.20;
 var DRAW_TH1=0.65,DRAW_TH0=DRAW_TH1-2*Math.PI*DRAW_TURNS;
 var STAR_TOP=[0,7.42,0];
 function spiralAt(f){var r=0.07+3.78*Math.pow(f,1.18),th=DRAW_TH0+2*Math.PI*DRAW_TURNS*f;
@@ -465,7 +552,7 @@ var HEAD='attribute vec4 aDat;uniform float uTime,uPx,uPink,uGold,uTreeH;varying
    星再螺旋上升，轨迹留痕，光圈随笔尖慢慢显现出来。
    全部粒子布在同一条螺旋线上（芯/中/晕只是线宽层次），按弧长均匀
    布点保证不断层。position=(螺旋参数f, 出生时刻, 0)，aDat=(种子,抖动)。 */
-var SKEL_N=IS_MOBILE?5200:9200;
+var SKEL_N=IS_MOBILE?9000:15000;
 var skelPts=gpuPoints(SKEL_N,HEAD+starGLSL()+
  'uniform float uMirror;'+
  'void main(){float fv=position.x;float birth=position.y;'+
@@ -531,10 +618,10 @@ gpuPoints(900,HEAD+starGLSL()+
 
 /* 冰蓝粒子星：星本身由光粒子构成（非贴图、非实物）。
    三个互成60°的五角星粒子面交叉成真三维星体，任意方位都看得清星形；
-   外半径0.88（比旧粒子团大），填充面+描边轮廓，中心压暗防曝光，
+   外半径0.76（比例稍小、粒子加密看清外形），填充面+描边轮廓，中心压暗防曝光，
    颜色/透明度克制，不靠Bloom冲成一团光。成树后同一颗粒子星坐树顶，
    随粉金/暖金段变色，全程同一颗星。 */
-var STAR_N=IS_MOBILE?1300:2100;
+var STAR_N=IS_MOBILE?2200:3600;
 var starPts=gpuPoints(STAR_N,HEAD+starGLSL()+
  'void main(){vec3 c=starP(uTime);'+
  /* 9.40→9.90 交接到树顶位置，之后常驻树顶 */
@@ -560,18 +647,18 @@ var starPts=gpuPoints(STAR_N,HEAD+starGLSL()+
  'gl_PointSize=clamp(ps,1.2,3.6);gl_Position=projectionMatrix*mv;}',FX_FRAG,6);
 (function(){var posA=starPts.geometry.attributes.position.array;
  var datA=starPts.geometry.attributes.aDat.array;
- var R=0.88,rIn=R*0.40,V=[];
+ var R=0.76,rIn=R*0.40,V=[];
  for(var k=0;k<10;k++){var rr=k%2?rIn:R,a=-Math.PI/2+k*Math.PI/5;
   V.push([Math.cos(a)*rr,Math.sin(a)*rr]);}
  function fillPt(scale){var tri=Math.floor(rnd()*10);
   var A=V[tri],B=V[(tri+1)%10],r1=Math.sqrt(rnd()),r2=rnd();
   return [(r1*(1-r2)*A[0]+r1*r2*B[0])*scale,(r1*(1-r2)*A[1]+r1*r2*B[1])*scale];}
  for(var i=0;i<STAR_N;i++){var u=rnd(),kind,pt;
-  if(u<0.60){kind=0;pt=fillPt(1);}
+  if(u<0.45){kind=0;pt=fillPt(1);}
   else if(u<0.90){kind=1;var e=Math.floor(rnd()*10),eu=rnd();
    var A2=V[e],B2=V[(e+1)%10];
-   pt=[A2[0]+(B2[0]-A2[0])*eu+(rnd()+rnd()-1)*0.022,
-       A2[1]+(B2[1]-A2[1])*eu+(rnd()+rnd()-1)*0.022];}
+   pt=[A2[0]+(B2[0]-A2[0])*eu+(rnd()+rnd()-1)*0.011,
+       A2[1]+(B2[1]-A2[1])*eu+(rnd()+rnd()-1)*0.011];}
   else{kind=2;pt=fillPt(0.55);}
   posA[i*3]=pt[0];posA[i*3+1]=pt[1];
   posA[i*3+2]=(i%3)*Math.PI/3; /* 0°/60°/120° 三面交叉 */
@@ -745,11 +832,17 @@ window.addEventListener('resize',function(){resize();});
 resize();
 
 /* ---------- 涟漪事件 ---------- */
-var RIPPLE_EVENTS=[];
+var RIPPLE_EVENTS=(function(){var b=spiralAt(1),ev=[];
+ /* 星落点：星降到树基湖面(3.30s)激起同心涟漪，余波逐圈衰减 */
+ ev.push({x:b[0],z:b[2],t:3.30,s:1.0});
+ ev.push({x:b[0],z:b[2],t:3.62,s:0.65});
+ ev.push({x:b[0],z:b[2],t:4.00,s:0.42});
+ ev.push({x:b[0],z:b[2],t:4.45,s:0.26});
+ return ev;})();
 function updateRipples(t){
  var idx=0;
  for(var i=RIPPLE_EVENTS.length-1;i>=0&&idx<8;i--){var ev=RIPPLE_EVENTS[i];
-  if(t>=ev.t&&t-ev.t<7){ripData[idx].set(ev.x,ev.z,ev.t,ev.s);idx++;}}
+  if(t>=ev.t&&t-ev.t<7){ripData[idx].set(ev.x,-ev.z,ev.t,ev.s);idx++;}}
  for(;idx<8;idx++)ripData[idx].set(0,0,-100,0);
 }
 
