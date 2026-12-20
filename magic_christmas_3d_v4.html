@@ -215,9 +215,17 @@ var treeVert=[
  'void main(){float h=aH;float q=aRad;float th=aAng;float rr;float y;',
  ' float isTier=step(-0.5,aTier);float k=max(aTier,0.0);',
  ' float w=isTier>0.5?waveW(th,k):0.0;',
- // 流动：q 呼吸 + 切向漂移
- ' q=clamp(q+0.038*sin(1.35*uTime-k+2.0*th+9.0*aSeed),0.0,1.0);',
- ' th+=0.018*sin(0.95*uTime+23.0*aSeed+8.0*q);',
+ // 汇聚进度先算：逐粒延迟 + 逐粒速度指数（飞行快慢各异、无规则）
+ ' float delta=0.52*fract(aSeed*7.13)+0.28*(1.0-h);',
+ ' float bp=clamp((uBuild-delta)/max(1.0-delta,0.001),0.0,1.0);',
+ ' float bq=pow(bp,0.75+0.65*fract(aSeed*11.31));',
+ ' float e=bq*bq*(3.0-2.0*bq);',
+ // 成树后规则流动：相位由逐粒随机渐变为位置相干波（reg→1）
+ ' float reg=smoothstep(0.82,1.0,e);',
+ ' float ph1=mix(9.0*aSeed,-5.0*h,reg);',
+ ' float ph2=mix(23.0*aSeed,-3.0*h,reg);',
+ ' q=clamp(q+0.038*sin(1.35*uTime-k+2.0*th+ph1),0.0,1.0);',
+ ' th+=0.018*sin(0.95*uTime+ph2+8.0*q);',
  ' if(aKind>2.5&&aKind<3.5){',
  '  rr=3.85*pow(h,1.18)+0.07;y=(1.0-h)*uTreeH;}',
  ' else if(aKind<0.5){',
@@ -228,19 +236,19 @@ var treeVert=[
  '  rr*=1.0+0.10*uPink-0.07*uGold;',
  '  y=(1.0-h)*uTreeH+pow(q,1.45)*(0.15+0.46*uPink)*w*0.55;}',
  ' vec3 pTree=vec3(cos(th)*rr,y-0.34*uGold,sin(th)*rr);',
- // 两侧飞入：每粒有自己的骨架目标位 pTree，从屏幕左右两侧沿流动曲线汇聚
+ // 两侧飞入：从屏幕左右两侧无规则汇聚到各自目标位，落地后转规则流动
  ' float side=fract(aSeed*13.73)<0.5?-1.0:1.0;',
  ' vec3 pSide=vec3(side*(8.5+3.5*fract(aSeed*5.31)),',
  '  pTree.y+(fract(aSeed*9.17)-0.5)*3.2,(fract(aSeed*3.97)-0.5)*6.5);',
- // 汇聚：Hermite smoothstep e=3p^2-2p^3，逐粒延迟（非无规则运动）
- ' float delta=0.52*fract(aSeed*7.13)+0.28*(1.0-h);',
- ' float bp=clamp((uBuild-delta)/max(1.0-delta,0.001),0.0,1.0);',
- ' float e=bp*bp*(3.0-2.0*bp);',
  ' vec3 p=mix(pSide,pTree,e);',
  ' float arc=sin(3.14159*e);',
- ' p.y+=arc*(0.45+0.65*fract(aSeed*4.71));',
- ' p.z+=arc*0.55*sin(aSeed*6.28318+e*3.14159);',
- ' float sw=(1.0-e)*arc*side*0.55;',
+ // 无规则游走：逐粒多频正弦叠加，包络 arc 保证起终点为零、精确落位
+ ' float wob=arc*(1.0-reg);',
+ ' p.x+=wob*0.85*sin(uTime*(1.7+2.3*fract(aSeed*3.13))+aSeed*61.0+e*9.0);',
+ ' p.y+=arc*(0.45+0.65*fract(aSeed*4.71))',
+ '  +wob*0.75*sin(uTime*(2.1+2.7*fract(aSeed*5.77))+aSeed*83.0+e*12.0);',
+ ' p.z+=wob*1.05*sin(uTime*(1.3+2.9*fract(aSeed*7.91))+aSeed*47.0+e*7.0);',
+ ' float sw=(1.0-e)*arc*side*(0.25+0.65*fract(aSeed*6.37));',
  ' float cs=cos(sw),sn=sin(sw);p.xz=mat2(cs,-sn,sn,cs)*p.xz;',
  ' float vis=uBuildOn*smoothstep(0.0,0.07,bp)*(0.55+0.45*e);',
  // 颜色三态
@@ -442,75 +450,54 @@ var FX_FRAG='varying vec4 vC;void main(){float d=length(gl_PointCoord-0.5);'+
 var HEAD='attribute vec4 aDat;uniform float uTime,uPx,uPink,uGold,uTreeH;varying vec4 vC;'+
  'float ss(float a,float b,float x){float p=clamp((x-a)/(b-a),0.0,1.0);return p*p*(3.0-2.0*p);}';
 
-/* 开场骨架留痕：孤星走过的螺旋轨迹沉积成圣诞树轮廓骨架。
-   55% 螺旋轨迹（按弧长均匀布点，笔尖到达才点亮）+ 35% 七层裙边环
-   （笔尖扫过该层高度时从笔尖处向两侧展开）+ 10% 中轴光柱。
-   画完停留呼吸，随后在孤星落湖时融化成星尘沉入湖面，真实树再由星尘盘长出。
-   position 属性编码 (参数, 出生时刻, 类别*10+层)，aDat=(种子,抖动xyz)。 */
-var SKEL_N=IS_MOBILE?7200:14400;
+/* 开场骨架：只有一条不断层的螺旋光圈（无层环、无中轴）。
+   第一幕光圈已完整成形；随后化粒追着下行的星汇聚；
+   星再螺旋上升，轨迹留痕，光圈随笔尖慢慢显现出来。
+   全部粒子布在同一条螺旋线上（芯/中/晕只是线宽层次），按弧长均匀
+   布点保证不断层。position=(螺旋参数f, 出生时刻, 0)，aDat=(种子,抖动)。 */
+var SKEL_N=IS_MOBILE?5200:9200;
 var skelPts=gpuPoints(SKEL_N,HEAD+starGLSL()+
  'uniform float uMirror;'+
- 'void main(){float param=position.x;float birth=position.y;'+
- 'float kind=floor(position.z/10.0);float tier=mod(position.z,10.0);'+
+ 'void main(){float fv=position.x;float birth=position.y;'+
  'float seed=aDat.x;vec3 jit=vec3(aDat.y,aDat.z,aDat.w);'+
- 'vec3 base;vec3 tang;float alpha;float psize;'+
  'float cls=seed<0.55?0.0:(seed<0.85?1.0:2.0);'+
- 'if(kind<0.5){float fv=param;'+
- ' float r=0.07+3.78*pow(fv,1.18);'+
- ' float th='+DRAW_TH0.toFixed(5)+'+'+(2*Math.PI*DRAW_TURNS).toFixed(5)+'*fv;'+
- ' base=vec3(cos(th)*r,mix(7.35,0.12,fv),sin(th)*r);'+
- ' tang=vec3(-sin(th),0.0,cos(th));'+
- ' float width=(0.05+0.22*fv)*(cls<0.5?0.35:(cls<1.5?1.0:2.2));'+
- ' base+=jit*vec3(width,width*0.55,width);'+
- ' alpha=cls<0.5?0.92:(cls<1.5?0.55:0.15);'+
- ' psize=cls<0.5?1.6:(cls<1.5?1.15:3.4);'+
- ' alpha*=0.85+0.30*sin(uTime*5.0+fv*42.0);}'+
- 'else if(kind<1.5){float k=tier;float ang=param;'+
- ' float hbk=0.215+0.128*k;float rb=(0.56+0.50*k)*0.98;'+
- ' float expand=uTime<2.65?1.0:0.80+0.20*ss(birth,birth+0.55,uTime);'+
- ' float wave=0.055*sin(ang*(mod(k,2.0)<0.5?4.0:3.0)+k*1.7);'+
- ' base=vec3(cos(ang)*rb*expand,(1.0-hbk)*7.35+wave,sin(ang)*rb*expand);'+
- ' tang=vec3(-sin(ang),0.0,cos(ang));'+
- ' base+=jit*vec3(0.07,0.045,0.07);'+
- ' alpha=0.62;psize=1.45;}'+
- 'else{float fv=param;'+
- ' base=vec3(jit.x*0.10,mix(7.35,0.12,fv),jit.z*0.10);'+
- ' tang=vec3(0.0,0.0,1.0);alpha=0.34;psize=1.1;}'+
- 'float born=ss(birth,birth+0.12,uTime);'+
- 'float headGlow=uTime<2.65?0.0:exp(-max(uTime-birth,0.0)*2.0);'+
- 'float tw=0.78+0.28*sin(uTime*2.4+seed*80.0);'+
- /* 第一幕骨架完整成形；1.15→2.65 光圈化粒汇聚到顶星，近星熄灭不增星亮 */
+ 'float r=0.07+3.78*pow(fv,1.18);'+
+ 'float th='+DRAW_TH0.toFixed(5)+'+'+(2*Math.PI*DRAW_TURNS).toFixed(5)+'*fv;'+
+ 'vec3 base=vec3(cos(th)*r,mix(7.35,0.12,fv),sin(th)*r);'+
+ 'float width=(0.04+0.16*fv)*(cls<0.5?0.28:(cls<1.5?0.75:1.7));'+
+ 'base+=jit*vec3(width,width*0.55,width);'+
+ 'float alpha=cls<0.5?0.88:(cls<1.5?0.46:0.13);'+
+ 'float psize=cls<0.5?1.55:(cls<1.5?1.15:3.2);'+
+ 'alpha*=0.88+0.22*sin(uTime*5.0+fv*42.0);'+
+ /* 星上升慢慢显现：每粒出生后约0.5秒渐亮，不是瞬间点亮 */
+ 'float born=ss(birth,birth+0.50,uTime);'+
+ 'float headGlow=uTime<2.65?0.0:exp(-max(uTime-birth,0.0)*1.4);'+
+ 'float tw=0.82+0.22*sin(uTime*2.4+seed*80.0);'+
  'float fadeIn=ss(0.03,0.40,uTime);'+
  'float cDelay=(1.0-clamp(base.y/7.35,0.0,1.0))*0.38+seed*0.22;'+
  'float cp=ss(1.15+cDelay,2.30+cDelay*0.6,uTime);'+
  'float vis;'+
  'if(uTime<2.65){float rot=cp*2.4;float cs2=cos(rot),sn2=sin(rot);'+
  ' base.xz=mat2(cs2,-sn2,sn2,cs2)*base.xz;'+
- /* 星已开始向下走：粒子追移动的星汇聚，散布近星、不堆成亮团 */
+ /* 星已开始向下走：光圈粒子追移动的星汇聚，散布近星、不堆亮团 */
  ' base=mix(base,starP(uTime)+jit*0.55,pow(cp,1.35));'+
  ' vis=fadeIn*(1.0-ss(0.55,0.92,cp))*(1.0-0.55*cp);}'+
- /* 星上升画骨架：笔尖到处才显现；真树长成后骨架融入树体淡出 */
+ /* 星上升画光圈：笔尖到处慢慢显现；真树长成后光圈融入树体淡出 */
  'else vis=born*(1.0-ss(8.90,9.65,uTime));'+
- 'float dis=0.0;'+
  'vec3 col=mix(vec3(0.62,0.84,1.24),vec3(0.95,0.97,1.05),seed*0.55+headGlow*0.3);'+
- 'alpha*=vis*tw*(0.75+0.85*headGlow);'+
+ 'alpha*=vis*tw*(0.78+0.70*headGlow);'+
  'if(uMirror>0.5){base.y=-base.y*0.80;'+
  ' base.x+=sin(uTime*1.7+seed*60.0)*0.05;alpha*=0.16;}'+
  'vC=vec4(col,alpha);'+
  'vec4 mv=modelViewMatrix*vec4(base,1.0);'+
- 'gl_PointSize=clamp(psize*(1.0+dis*0.7)*uPx*0.055/max(1.0,-mv.z),1.0,6.5);'+
+ 'gl_PointSize=clamp(psize*uPx*0.055/max(1.0,-mv.z),1.0,6.0);'+
  'gl_Position=projectionMatrix*mv;}',FX_FRAG,2);
 skelPts.material.uniforms.uMirror={value:0};
 (function(){var posA=skelPts.geometry.attributes.position.array;
  var datA=skelPts.geometry.attributes.aDat.array;
- for(var i=0;i<SKEL_N;i++){var u=i/SKEL_N,param,birth,code;
-  if(u<0.55){param=1-DRAW_TABLE.arcInv(rnd());birth=birthTimeOfF(param);code=0;}
-  else if(u<0.90){var k=Math.floor(rnd()*7);param=rnd()*Math.PI*2;
-   var hbk=hb(k),starTh=DRAW_TH0+2*Math.PI*DRAW_TURNS*hbk;
-   var dAng=Math.abs(Math.atan2(Math.sin(param-starTh),Math.cos(param-starTh)));
-   birth=birthTimeOfF(hbk)+dAng/Math.PI*0.45;code=10+k;}
-  else{param=rnd();birth=birthTimeOfF(param);code=20;}
-  posA[i*3]=param;posA[i*3+1]=birth;posA[i*3+2]=code;
+ for(var i=0;i<SKEL_N;i++){
+  var param=1-DRAW_TABLE.arcInv(rnd()); /* 按弧长均匀：不断层 */
+  posA[i*3]=param;posA[i*3+1]=birthTimeOfF(param);posA[i*3+2]=0;
   datA[i*4]=rnd();datA[i*4+1]=rnd()-0.5;datA[i*4+2]=rnd()-0.5;datA[i*4+3]=rnd()-0.5;}
  skelPts.geometry.attributes.position.needsUpdate=true;
  skelPts.geometry.attributes.aDat.needsUpdate=true;})();
