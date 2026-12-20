@@ -139,13 +139,17 @@ var lakeMat=new THREE.ShaderMaterial({transparent:false,depthWrite:true,
  ' vec3 col=mix(vec3(0.030,0.060,0.130),vec3(0.008,0.018,0.052),smoothstep(2.0,60.0,r));',
  ' col=mix(col,vec3(0.10,0.045,0.075),uPink*0.45);',
  ' col=mix(col,vec3(0.09,0.06,0.03),uGold*0.4);',
- // 细波光
- ' float wave=sin(vP.x*2.6+uTime*0.7+sin(vP.y*3.1-uTime*0.5)*1.6)*sin(vP.y*2.2-uTime*0.6);',
- ' col+=vec3(0.10,0.16,0.28)*pow(max(wave,0.0),6.0)*0.35*exp(-r*0.045);',
- // 星点碎光
- ' vec2 cell=floor(vP*3.0+vec2(0.0,uTime*0.35));',
- ' float sp=step(0.985,hash(cell))*(0.5+0.5*sin(uTime*3.0+hash(cell+3.0)*30.0));',
- ' col+=vec3(0.7,0.8,1.0)*sp*0.30*exp(-r*0.06);',
+ // 细波光：多频正弦叠加并平滑，避免规则菱形/方形亮片与锯齿
+ ' float wave=sin(vP.x*1.7+uTime*0.55+sin(vP.y*2.3-uTime*0.4)*1.9)*0.55',
+ '  +sin(vP.y*1.35-uTime*0.45+sin(vP.x*1.1+uTime*0.3)*1.4)*0.45;',
+ ' col+=vec3(0.10,0.16,0.28)*pow(clamp(wave*0.5+0.5,0.0,1.0),5.0)*0.16*exp(-r*0.045);',
+ // 星点碎光：抖动圆点+径向平滑衰减（旧版整格点亮，透视下成菱形方片）
+ ' vec2 gp=vP*4.5+vec2(0.0,uTime*0.22);vec2 cell=floor(gp);vec2 f=fract(gp);',
+ ' vec2 jit=vec2(hash(cell+11.0),hash(cell+23.0))*0.7+0.15;',
+ ' float sd=length(f-jit);',
+ ' float sp=smoothstep(0.20,0.02,sd)*step(0.978,hash(cell))',
+ '  *(0.45+0.55*(0.5+0.5*sin(uTime*2.4+hash(cell+3.0)*30.0)));',
+ ' col+=vec3(0.7,0.8,1.0)*sp*0.20*exp(-r*0.06);',
  // 树底柔光
  ' vec3 glowCol=mix(vec3(0.45,0.65,1.0),vec3(1.0,0.72,0.35),uGold);',
  ' glowCol=mix(glowCol,vec3(1.0,0.45,0.55),uPink*0.6);',
@@ -546,14 +550,14 @@ var starPts=gpuPoints(STAR_N,HEAD+starGLSL()+
  'float vis=ss(0.03,0.40,uTime);'+
  'float tw2=0.82+0.18*sin(uTime*2.8+seed*90.0);'+
  /* kind:0填充面 1描边轮廓 2内层闪点；中心压暗，边缘定义星形 */
- 'float alpha=(kind<0.5?0.22:(kind<1.5?0.45:0.32))*(0.50+0.50*rad)*tw2*vis;'+
- 'vec3 ice=kind<0.5?vec3(0.42,0.64,0.92):vec3(0.60,0.78,0.98);'+
+ 'float alpha=(kind<0.5?0.34:(kind<1.5?0.62:0.46))*(0.65+0.35*rad)*tw2*vis;'+
+ 'vec3 ice=kind<0.5?vec3(0.58,0.78,1.08):vec3(0.80,0.91,1.14);'+
  'vec3 col=mix(ice,vec3(0.92,0.55,0.66),uPink*0.45);'+
  'col=mix(col,vec3(0.94,0.70,0.36),uGold);'+
  'vC=vec4(col,alpha);'+
  'vec4 mv=modelViewMatrix*vec4(p,1.0);'+
- 'float ps=(kind<0.5?1.05:(kind<1.5?1.25:1.0))*uPx*0.055/max(1.0,-mv.z);'+
- 'gl_PointSize=clamp(ps,1.0,3.0);gl_Position=projectionMatrix*mv;}',FX_FRAG,6);
+ 'float ps=(kind<0.5?1.18:(kind<1.5?1.42:1.12))*uPx*0.055/max(1.0,-mv.z);'+
+ 'gl_PointSize=clamp(ps,1.2,3.6);gl_Position=projectionMatrix*mv;}',FX_FRAG,6);
 (function(){var posA=starPts.geometry.attributes.position.array;
  var datA=starPts.geometry.attributes.aDat.array;
  var R=0.88,rIn=R*0.40,V=[];
