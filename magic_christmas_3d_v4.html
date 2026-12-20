@@ -56,7 +56,6 @@ var skyMat=new THREE.ShaderMaterial({side:THREE.BackSide,depthWrite:false,
  vertexShader:'varying vec3 vDir;void main(){vDir=normalize(position);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}',
  fragmentShader:[
  'varying vec3 vDir;uniform float uTime,uPink,uGold;',
- 'float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}',
  'float noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);',
  ' return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y);}',
  'float fbm(vec2 p){float v=0.0,a=0.5;for(int i=0;i<5;i++){v+=a*noise(p);p=p*2.03+vec2(17.3,9.1);a*=0.5;}return v;}',
@@ -131,10 +130,9 @@ scene.add(makeRidge(47,0.7,4.0,4.1,new THREE.Color(0.02,0.04,0.08),new THREE.Col
 var ripData=[];for(var ri=0;ri<8;ri++)ripData.push(new THREE.Vector4(0,0,-100,0));
 var lakeMat=new THREE.ShaderMaterial({transparent:false,depthWrite:true,
  uniforms:{uTime:{value:0},uPink:{value:0},uGold:{value:0},uRip:{value:ripData},uGlow:{value:0}},
- vertexShader:'varying vec2 vP;void main(){vP=position.xy;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}',
+ vertexShader:'varying vec2 vP;varying vec3 vW;void main(){vP=position.xy;vec4 wp=modelMatrix*vec4(position,1.0);vW=wp.xyz;gl_Position=projectionMatrix*viewMatrix*wp;}',
  fragmentShader:[
- 'varying vec2 vP;uniform float uTime,uPink,uGold,uGlow;uniform vec4 uRip[8];',
- 'float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}',
+ 'varying vec2 vP;varying vec3 vW;uniform float uTime,uPink,uGold,uGlow;uniform vec4 uRip[8];',
  'void main(){float r=length(vP);',
  ' vec3 col=mix(vec3(0.030,0.060,0.130),vec3(0.008,0.018,0.052),smoothstep(2.0,60.0,r));',
  ' col=mix(col,vec3(0.10,0.045,0.075),uPink*0.45);',
@@ -142,11 +140,12 @@ var lakeMat=new THREE.ShaderMaterial({transparent:false,depthWrite:true,
  // 真水波：多方向波叠加求解析梯度→法线扰动，镜面高光随波面流动
  // （不是贴图亮片：亮纹由波面法线与视线/光向决定，随时间波动）
  ' vec2 grad=vec2(0.0);',
- ' grad+=vec2(0.83,0.55)*cos(dot(vP,vec2(0.83,0.55))*1.9-uTime*1.15)*0.055;',
- ' grad+=vec2(-0.45,0.89)*cos(dot(vP,vec2(-0.45,0.89))*2.7-uTime*0.85)*0.042;',
- ' grad+=vec2(0.97,-0.24)*cos(dot(vP,vec2(0.97,-0.24))*4.3-uTime*1.6)*0.026;',
- ' grad+=vec2(0.20,-0.98)*cos(dot(vP,vec2(0.20,-0.98))*6.1-uTime*2.2)*0.016;',
- ' grad+=vec2(-0.71,-0.70)*cos(dot(vP,vec2(-0.71,-0.70))*8.7-uTime*2.9)*0.009;',
+ ' grad+=vec2(0.83,0.55)*cos(dot(vP,vec2(0.83,0.55))*1.9-uTime*1.15)*0.140;',
+ ' grad+=vec2(-0.45,0.89)*cos(dot(vP,vec2(-0.45,0.89))*2.7-uTime*0.85)*0.105;',
+ ' grad+=vec2(0.97,-0.24)*cos(dot(vP,vec2(0.97,-0.24))*4.3-uTime*1.6)*0.065;',
+ ' grad+=vec2(0.20,-0.98)*cos(dot(vP,vec2(0.20,-0.98))*6.1-uTime*2.2)*0.040;',
+ ' grad+=vec2(-0.71,-0.70)*cos(dot(vP,vec2(-0.71,-0.70))*8.7-uTime*2.9)*0.022*exp(-r*0.05);',
+ ' grad*=0.55+0.45*exp(-r*0.03);',
  // 星落点涟漪并入波面梯度：圆波 η∝sin(k(r-vt))/√r，法线随波前起伏
  ' float ripGlow=0.0;',
  ' for(int i=0;i<8;i++){vec4 rp=uRip[i];float age=uTime-rp.z;',
@@ -158,12 +157,13 @@ var lakeMat=new THREE.ShaderMaterial({transparent:false,depthWrite:true,
  '   float ph2=(d-front*0.70)*3.4;',
  '   grad+=(dv/d)*cos(ph2)*amp*0.07;}}',
  ' vec3 nrm=normalize(vec3(-grad.x,1.0,-grad.y));',
- ' vec3 viewDir=normalize(vec3(-vP.x*0.04,1.0,0.85));',
+ ' vec3 viewDir=normalize(cameraPosition-vW);',
  ' vec3 lightDir=normalize(vec3(0.25,0.85,0.45));',
- ' float spec=pow(max(dot(reflect(-lightDir,nrm),viewDir),0.0),90.0);',
+ ' float spec=pow(max(dot(reflect(-lightDir,nrm),viewDir),0.0),60.0);',
+ ' float spec2=pow(max(dot(reflect(-lightDir,nrm),viewDir),0.0),14.0);',
  ' float fres=pow(1.0-max(dot(nrm,viewDir),0.0),3.0);',
  ' col+=vec3(0.35,0.50,0.78)*fres*0.35*exp(-r*0.02);',
- ' col+=vec3(0.75,0.85,1.0)*spec*0.55*exp(-r*0.035);',
+ ' col+=vec3(0.75,0.85,1.0)*(spec*0.85+spec2*0.16)*exp(-r*0.030);',
  ' col+=vec3(0.10,0.16,0.28)*clamp(grad.x+grad.y,-0.2,0.2)*0.35*exp(-r*0.04);',
  ' col+=vec3(0.65,0.80,1.0)*ripGlow*0.22;',
  // 树底柔光（被波面法线打碎，不再是平滑贴图光斑）
@@ -175,83 +175,6 @@ var lakeMat=new THREE.ShaderMaterial({transparent:false,depthWrite:true,
  ' col+=glowCol*streak*(0.08+0.22*broken)*uGlow;',
  ' col+=vec3(0.10,0.45,0.34)*exp(-abs(vP.x+6.0+grad.y*8.0)*0.16)*exp(-r*0.03)*(0.20+0.35*broken)*0.20;',
  ' col+=vec3(0.35,0.16,0.42)*exp(-abs(vP.x-7.0-grad.y*8.0)*0.14)*exp(-r*0.03)*0.14;',
- ' gl_FragColor=vec4(col,1.0);}'].join('\n')});
-scene.add(new THREE.Mesh(new THREE.SphereGeometry(130,48,24),skyMat));
-
-/* ---------- 三层环形雪山（多频山脊） ---------- */
-function makeRidge(radius,baseH,amp,sd,cBase,cMid,cTop,snow){
- var cols=480,rows=12,pos=[],col=[],idx=[],tops=[];
- function ridgeH(th){
-  var r=0.30+0.34*Math.pow(Math.abs(Math.sin(9*th+sd)),1.4)+0.24*Math.pow(Math.abs(Math.sin(23*th+sd*2.1)),1.2)
-       +0.16*Math.abs(Math.sin(51*th+sd*3.7))+0.09*Math.abs(Math.sin(113*th+sd*5.3))+0.045*Math.abs(Math.sin(227*th+sd*7.9));
-  var dip=0.52+0.48*Math.abs(Math.sin(th));
-  return baseH+dip*amp*r;}
- for(var i=0;i<=cols;i++)tops.push(ridgeH(i/cols*Math.PI*2));
- for(var i2=0;i2<=cols;i2++){var th=i2/cols*Math.PI*2,top=tops[i2];
-  var slope=Math.abs(tops[Math.min(cols,i2+1)]-tops[Math.max(0,i2-1)]);
-  var x=Math.sin(th)*radius,z=Math.cos(th)*radius;
-  for(var r2=0;r2<=rows;r2++){var v=r2/rows;
-   var y=-0.6+(top+0.6)*Math.pow(v,1.35);
-   var rr=radius-(1-v)*3.2; // foothills lean toward lake, buried in fog
-   pos.push(Math.sin(th)*rr,y,Math.cos(th)*rr);
-   var snowLine=0.52+0.20*Math.sin(37*th+sd*3.0)+slope*0.55;
-   var c=cBase.clone().lerp(cMid,Math.min(1,v*1.6));
-   var sn=Math.max(0,Math.min(1,(v-snowLine)*3.2))*(1-Math.min(0.75,slope*1.5));
-   c.lerp(cTop,sn*snow);
-   var shade=0.78+0.34*Math.sin(th*2.0+sd)+0.18*Math.sin(61*th+v*9.0);
-   c.multiplyScalar(Math.max(0.45,shade));
-   col.push(c.r,c.g,c.b);}}
- for(var a=0;a<cols;a++)for(var b=0;b<rows;b++){
-  var i0=a*(rows+1)+b,i1=(a+1)*(rows+1)+b;idx.push(i0,i1,i0+1,i1,i1+1,i0+1);}
- var g=new THREE.BufferGeometry();
- g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
- g.setAttribute('color',new THREE.Float32BufferAttribute(col,3));
- g.setIndex(idx);
- var m=new THREE.Mesh(g,new THREE.MeshBasicMaterial({vertexColors:true,side:THREE.DoubleSide,fog:true}));
- m.renderOrder=0;return m;
-}
-scene.add(makeRidge(66,2.6,11.0,0.7,new THREE.Color(0.05,0.08,0.15),new THREE.Color(0.13,0.20,0.34),new THREE.Color(0.42,0.55,0.72),0.95));
-scene.add(makeRidge(56,1.2,7.4,2.3,new THREE.Color(0.03,0.06,0.11),new THREE.Color(0.09,0.15,0.26),new THREE.Color(0.34,0.47,0.66),0.9));
-scene.add(makeRidge(47,0.7,4.0,4.1,new THREE.Color(0.02,0.04,0.08),new THREE.Color(0.06,0.10,0.18),new THREE.Color(0.26,0.38,0.56),0.82));
-
-/* ---------- 湖面：细波 + 星点碎光 + 8个二维圆波涟漪 η∝sin(k(r-vt))/√r · e^-α|r-vt| ---------- */
-var ripData=[];for(var ri=0;ri<8;ri++)ripData.push(new THREE.Vector4(0,0,-100,0));
-var lakeMat=new THREE.ShaderMaterial({transparent:false,depthWrite:true,
- uniforms:{uTime:{value:0},uPink:{value:0},uGold:{value:0},uRip:{value:ripData},uGlow:{value:0}},
- vertexShader:'varying vec2 vP;void main(){vP=position.xy;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}',
- fragmentShader:[
- 'varying vec2 vP;uniform float uTime,uPink,uGold,uGlow;uniform vec4 uRip[8];',
- 'float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}',
- 'void main(){float r=length(vP);',
- ' vec3 col=mix(vec3(0.030,0.060,0.130),vec3(0.008,0.018,0.052),smoothstep(2.0,60.0,r));',
- ' col=mix(col,vec3(0.10,0.045,0.075),uPink*0.45);',
- ' col=mix(col,vec3(0.09,0.06,0.03),uGold*0.4);',
- // 细波光：多频正弦叠加并平滑，避免规则菱形/方形亮片与锯齿
- ' float wave=sin(vP.x*1.7+uTime*0.55+sin(vP.y*2.3-uTime*0.4)*1.9)*0.55',
- '  +sin(vP.y*1.35-uTime*0.45+sin(vP.x*1.1+uTime*0.3)*1.4)*0.45;',
- ' col+=vec3(0.10,0.16,0.28)*pow(clamp(wave*0.5+0.5,0.0,1.0),5.0)*0.16*exp(-r*0.045);',
- // 星点碎光：抖动圆点+径向平滑衰减（旧版整格点亮，透视下成菱形方片）
- ' vec2 gp=vP*4.5+vec2(0.0,uTime*0.22);vec2 cell=floor(gp);vec2 f=fract(gp);',
- ' vec2 jit=vec2(hash(cell+11.0),hash(cell+23.0))*0.7+0.15;',
- ' float sd=length(f-jit);',
- ' float sp=smoothstep(0.20,0.02,sd)*step(0.978,hash(cell))',
- '  *(0.45+0.55*(0.5+0.5*sin(uTime*2.4+hash(cell+3.0)*30.0)));',
- ' col+=vec3(0.7,0.8,1.0)*sp*0.20*exp(-r*0.06);',
- // 树底柔光
- ' vec3 glowCol=mix(vec3(0.45,0.65,1.0),vec3(1.0,0.72,0.35),uGold);',
- ' glowCol=mix(glowCol,vec3(1.0,0.45,0.55),uPink*0.6);',
- ' col+=glowCol*exp(-r*r*0.055)*0.20*uGlow;',
- ' float streak=exp(-abs(vP.x)*0.55)*exp(-max(vP.y,0.0)*0.10);',
- ' float shimmer=0.5+0.5*sin(vP.y*7.0-uTime*1.6+sin(vP.x*9.0)*2.4);',
- ' col+=glowCol*streak*(0.10+0.20*shimmer)*uGlow;',
- ' col+=vec3(0.10,0.45,0.34)*exp(-abs(vP.x+6.0)*0.16)*exp(-r*0.03)*(0.25+0.35*shimmer)*0.20;',
- ' col+=vec3(0.35,0.16,0.42)*exp(-abs(vP.x-7.0)*0.14)*exp(-r*0.03)*0.14;',
- // 涟漪
- ' for(int i=0;i<8;i++){vec4 rp=uRip[i];float age=uTime-rp.z;',
- '  if(age>0.0&&age<7.0){float d=distance(vP,rp.xy);float front=age*2.15;',
- '   float crest=pow(max(0.0,sin((d-front)*4.7)),3.0)*exp(-abs(d-front)*0.82);',
- '   float tail=pow(max(0.0,sin((d-front*0.70)*3.4)),3.0)*exp(-abs(d-front*0.70)*0.6)*0.5;',
- '   col+=vec3(0.65,0.80,1.0)*(crest+tail)*rp.w*0.30/(0.55+sqrt(d))*exp(-age*0.35);}}',
  ' gl_FragColor=vec4(col,1.0);}'].join('\n')});
 var lake=new THREE.Mesh(new THREE.PlaneGeometry(170,170),lakeMat);
 lake.rotation.x=-Math.PI/2;lake.position.y=0;scene.add(lake);
@@ -309,11 +232,14 @@ var treeVert=[
  'void main(){float h=aH;float q=aRad;float th=aAng;float rr;float y;',
  ' float isTier=step(-0.5,aTier);float k=max(aTier,0.0);',
  ' float w=isTier>0.5?waveW(th,k):0.0;',
- // 汇聚进度先算：逐粒延迟 + 逐粒速度指数（飞行快慢各异、无规则）
- ' float delta=0.52*fract(aSeed*7.13)+0.28*(1.0-h);',
+ // 汇聚时钟：逐粒出发时刻、自由游走时长、捕获时刻全都不同，
+ // 没有统一的飞行曲线；只保证 bp=1（规定时间到）时全部精确落位
+ ' float delta=0.22*fract(aSeed*7.13)+0.08*(1.0-h);',
  ' float bp=clamp((uBuild-delta)/max(1.0-delta,0.001),0.0,1.0);',
- ' float bq=pow(bp,0.75+0.65*fract(aSeed*11.31));',
- ' float e=bq*bq*(3.0-2.0*bq);',
+ ' float capStart=0.15+0.65*fract(aSeed*13.71);',
+ ' float capRaw=smoothstep(capStart,1.0,bp);',
+ ' float e=pow(capRaw,0.65+1.15*fract(aSeed*11.31));',
+ ' e=e*e*(3.0-2.0*e);',
  // 成树后规则流动：相位由逐粒随机渐变为位置相干波（reg→1）
  ' float reg=smoothstep(0.82,1.0,e);',
  ' float ph1=mix(9.0*aSeed,-5.0*h,reg);',
@@ -330,22 +256,33 @@ var treeVert=[
  '  rr*=1.0+0.10*uPink-0.07*uGold;',
  '  y=(1.0-h)*uTreeH+pow(q,1.45)*(0.15+0.46*uPink)*w*0.55;}',
  ' vec3 pTree=vec3(cos(th)*rr,y-0.34*uGold,sin(th)*rr);',
- // 两侧下方三维体积飞入：起点是左右下方深邃云团（与目标位置无关，
- // 不是整棵树剪影平移叠加），经随机三维控制点贝塞尔曲线无规则汇聚
+ // 两侧/下方三维体积飞入（去倒放感）：粒子先在左右下方云团里
+ // 各自自由游走——逐粒李萨茹轨迹+随机漂移，方向/频率/幅度全不同，
+ // 甚至会短暂远离树；到各自的捕获时刻才被拉向自己的位置，
+ // 以随机方向/圈数螺旋收拢。没有一条预设的飞行曲线可倒放。
  ' float side=aRand.x<0.5?-1.0:1.0;',
- ' vec3 pSide=vec3(side*(5.5+5.5*aRand.y),0.15+2.6*aRand.z,(aRand.w-0.5)*13.0);',
- ' vec3 c1=vec3(side*(2.5+4.5*fract(aSeed*3.71)),0.4+4.8*fract(aSeed*5.13),',
- '  (fract(aSeed*7.37)-0.5)*11.0);',
- ' vec3 c2=pTree+vec3(side*(0.8+2.6*fract(aSeed*9.43)),',
- '  (fract(aSeed*4.19)-0.5)*3.4,(fract(aSeed*6.61)-0.5)*5.5);',
- ' float ie=1.0-e;',
- ' vec3 p=ie*ie*ie*pSide+3.0*ie*ie*e*c1+3.0*ie*e*e*c2+e*e*e*pTree;',
- ' float arc=sin(3.14159*e);',
- // 无规则游走：逐粒多频正弦叠加，包络 arc 保证起终点为零、精确落位
- ' float wob=arc*(1.0-reg);',
- ' p.x+=wob*0.70*sin(uTime*(1.7+2.3*fract(aSeed*3.13))+aSeed*61.0+e*9.0);',
- ' p.y+=wob*0.65*sin(uTime*(2.1+2.7*fract(aSeed*5.77))+aSeed*83.0+e*12.0);',
- ' p.z+=wob*0.90*sin(uTime*(1.3+2.9*fract(aSeed*7.91))+aSeed*47.0+e*7.0);',
+ ' vec3 home=vec3(side*(5.0+6.0*aRand.y),0.25+3.0*aRand.z,(aRand.w-0.5)*13.0);',
+ ' vec3 drift=vec3(-side*(0.4+2.2*fract(aSeed*3.71)),',
+ '  (fract(aSeed*5.13)-0.35)*2.4,(fract(aSeed*7.37)-0.5)*4.0);',
+ ' float f1=0.9+2.0*fract(aSeed*3.13),f2=0.8+2.4*fract(aSeed*5.77),f3=0.7+2.6*fract(aSeed*7.91);',
+ ' vec3 amp=vec3(0.7+1.6*aRand.z,0.5+1.3*aRand.w,0.8+1.9*aRand.y);',
+ ' vec3 pFree=home+drift*bp+amp*vec3(',
+ '  sin(uTime*f1+aSeed*61.0)+0.45*sin(uTime*f2*1.7+aSeed*29.0),',
+ '  sin(uTime*f2+aSeed*83.0)+0.40*sin(uTime*f3*1.9+aSeed*41.0),',
+ '  sin(uTime*f3+aSeed*47.0)+0.45*sin(uTime*f1*1.6+aSeed*53.0));',
+ // 捕获：偏移向量绕树轴以逐粒随机方向旋转着收拢到零
+ ' vec3 off=pFree-pTree;',
+ ' float dirn=fract(aSeed*9.43)<0.5?-1.0:1.0;',
+ ' float swirl=dirn*(1.2+4.6*fract(aSeed*6.61))*(1.0-e)*(1.0-e);',
+ ' float cs=cos(swirl),sn=sin(swirl);',
+ ' off.xz=mat2(cs,-sn,sn,cs)*off.xz;',
+ ' float pulse=1.0+0.30*sin(e*9.0+aSeed*37.0)*sin(3.14159*e);',
+ ' vec3 p=pTree+off*(1.0-e)*pulse;',
+ // 捕获途中再叠一层逐粒多频抖动，包络保证落位瞬间为零
+ ' float wob=sin(3.14159*e)*(1.0-reg);',
+ ' p.x+=wob*0.55*sin(uTime*(2.3+3.1*fract(aSeed*4.19))+aSeed*71.0);',
+ ' p.y+=wob*0.50*sin(uTime*(2.7+3.3*fract(aSeed*8.23))+aSeed*97.0);',
+ ' p.z+=wob*0.65*sin(uTime*(1.9+3.7*fract(aSeed*2.87))+aSeed*59.0);',
  ' p.y=max(p.y,(1.0-e)*0.12-0.20*e);', // 飞行不钻湖面，成树不钳制
  ' float vis=uBuildOn*smoothstep(0.0,0.07,bp)*(0.55+0.45*e);',
  // 颜色三态
@@ -358,7 +295,10 @@ var treeVert=[
  ' vHot=pow(max(0.0,sin(uTime*(0.9+aSeed)+aSeed*120.0)),10.0);',
  ' float bright=gain*aBright*tw*(1.0+0.32*uPink)*(1.0+0.16*uGold);',
  ' if(uGlowPass>0.5)bright*=0.05;',
- ' if(uMirror>0.5){p.y=-abs(p.y)*0.80;bright*=0.13;vis*=e;if(p.y<-2.5)vis=0.0;}',
+ ' if(uMirror>0.5){p.y=-abs(p.y)*0.80;float dep=-p.y;',
+ '  p.x+=sin(uTime*1.9+p.y*4.5+aSeed*40.0)*0.055*dep;',
+ '  p.z+=cos(uTime*1.6+p.y*3.8+aSeed*31.0)*0.045*dep;',
+ '  bright*=0.20*exp(-dep*0.30);vis*=e;if(p.y<-2.5)vis=0.0;}',
  ' vColor=pal*bright;vAlpha=vis;',
  ' vec4 mv=modelViewMatrix*vec4(p,1.0);',
  ' float ps=aSize*uPx*0.055/max(1.0,-mv.z);if(uGlowPass>0.5)ps*=1.9;',
@@ -372,7 +312,7 @@ var treeFrag=[
 function treeMaterial(glow,mirror){return new THREE.ShaderMaterial({
  uniforms:{uTime:{value:0},uPx:{value:800},uTreeH:{value:8},uBuildOn:{value:0},uBuild:{value:0},
   uDiscR:{value:0.1},uPink:{value:0},uGold:{value:0},uGlowPass:{value:glow},uMirror:{value:mirror}},
- vertexShader:treeVert,fragmentShader:treeFrag,transparent:true,depthWrite:false,
+ vertexShader:treeVert,fragmentShader:treeFrag,transparent:true,depthWrite:false,depthTest:mirror<0.5,
  blending:THREE.AdditiveBlending});}
 var treeMat=treeMaterial(0,0),glowMat=treeMaterial(1,0),mirrorMat=treeMaterial(0,1);
 var mirrorPts=new THREE.Points(tGeo,mirrorMat);mirrorPts.renderOrder=1;mirrorPts.frustumCulled=false;scene.add(mirrorPts);
@@ -583,8 +523,10 @@ var skelPts=gpuPoints(SKEL_N,HEAD+starGLSL()+
  'else vis=born*(1.0-ss(8.90,9.65,uTime));'+
  'vec3 col=mix(vec3(0.62,0.84,1.24),vec3(0.95,0.97,1.05),seed*0.55+headGlow*0.3);'+
  'alpha*=vis*tw*(0.78+0.70*headGlow);'+
- 'if(uMirror>0.5){base.y=-base.y*0.80;'+
- ' base.x+=sin(uTime*1.7+seed*60.0)*0.05;alpha*=0.16;}'+
+ 'if(uMirror>0.5){base.y=-base.y*0.80;float dep2=-base.y;'+
+ ' base.x+=sin(uTime*1.8+base.y*4.2+seed*60.0)*0.06*dep2;'+
+ ' base.z+=cos(uTime*1.5+base.y*3.6+seed*43.0)*0.05*dep2;'+
+ ' alpha*=0.20*exp(-dep2*0.28);}'+
  'vC=vec4(col,alpha);'+
  'vec4 mv=modelViewMatrix*vec4(base,1.0);'+
  'gl_PointSize=clamp(psize*uPx*0.055/max(1.0,-mv.z),1.0,6.0);'+
@@ -600,7 +542,7 @@ skelPts.material.uniforms.uMirror={value:0};
  skelPts.geometry.attributes.aDat.needsUpdate=true;})();
 /* 骨架湖面倒影：同几何镜像一份，压暗拉碎 */
 var skelMirrorMat=skelPts.material.clone();
-skelMirrorMat.uniforms.uMirror.value=1;
+skelMirrorMat.uniforms.uMirror.value=1;skelMirrorMat.depthTest=false;
 var skelMirror=new THREE.Points(skelPts.geometry,skelMirrorMat);
 skelMirror.renderOrder=1;skelMirror.frustumCulled=false;scene.add(skelMirror);
 gpuMats.push(skelMirrorMat);
