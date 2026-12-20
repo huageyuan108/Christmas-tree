@@ -436,16 +436,15 @@ function birthTimeOfF(f){var lo=ASC_T0,hi=ASC_T1,target=1-f;
  for(var i=0;i<36;i++){var mid=(lo+hi)/2;if(ascQAt(mid)<target)lo=mid;else hi=mid;}
  return (lo+hi)/2;}
 function star3At(t){
- if(t<=DOWN_T0)return new THREE.Vector3(STAR_TOP[0],STAR_TOP[1],STAR_TOP[2]);
+ if(t<=DOWN_T0){var sp0=spiralAt(0);return new THREE.Vector3(sp0[0],sp0[1],sp0[2]);}
  var base=spiralAt(1);
- if(t<ASC_T0){var p=Math.pow(sstep(DOWN_T0,ASC_T0,t),2.6);
-  return new THREE.Vector3(lerp(STAR_TOP[0],base[0],p),
-   lerp(STAR_TOP[1],base[1],p)+Math.sin(p*Math.PI)*0.25,lerp(STAR_TOP[2],base[2],p));}
+ if(t<ASC_T0){var p=Math.pow(sstep(DOWN_T0,ASC_T0,t),2.6),sp1=spiralAt(0);
+  return new THREE.Vector3(lerp(sp1[0],base[0],p),
+   lerp(sp1[1],base[1],p)+Math.sin(p*Math.PI)*0.25,lerp(sp1[2],base[2],p));}
  if(t<ASC_T1){var q=spiralAt(1-ascQAt(t));
   return new THREE.Vector3(q[0],q[1],q[2]);}
- var top=spiralAt(0),p2=sstep(ASC_T1,ASC_T1+0.35,t);
- return new THREE.Vector3(lerp(top[0],STAR_TOP[0],p2),
-  lerp(top[1],STAR_TOP[1],p2),lerp(top[2],STAR_TOP[2],p2));}
+ var top=spiralAt(0);
+ return new THREE.Vector3(top[0],top[1],top[2]);}
 /* 拖尾/粒子星 GLSL 与 JS 共用同一查找表，轨迹严丝合缝 */
 function starGLSL(){function f(n){return n.toFixed(5);}
  var g='float ascQ(float t){float p=clamp((t-'+f(ASC_T0)+')/'+f(ASC_T1-ASC_T0)+',0.0,1.0);'+
@@ -459,14 +458,13 @@ function starGLSL(){function f(n){return n.toFixed(5);}
   'float th='+f(DRAW_TH0)+'+'+f(2*Math.PI*DRAW_TURNS)+'*fv;'+
   'return vec3(cos(th)*r,mix(7.35,0.12,fv),sin(th)*r);}';
  var base=spiralAt(1);
- g+='vec3 starP(float t){vec3 top=vec3(0.0,7.42,0.0);';
+ g+='vec3 starP(float t){vec3 top=spiralP(0.0);';
  g+='if(t<='+f(DOWN_T0)+')return top;';
  g+='if(t<'+f(ASC_T0)+'){float p=pow(ss('+f(DOWN_T0)+','+f(ASC_T0)+',t),2.6);'+
   'vec3 bp=vec3('+f(base[0])+','+f(base[1])+','+f(base[2])+');'+
   'vec3 pp=mix(top,bp,p);pp.y+=sin(p*3.14159)*0.25;return pp;}';
  g+='if(t<'+f(ASC_T1)+')return spiralP(1.0-ascQ(t));';
- g+='float p2=ss('+f(ASC_T1)+','+f(ASC_T1+0.35)+',t);'+
-  'return mix(spiralP(0.0),top,p2);}';
+ g+='return spiralP(0.0);}';
  return g;}
 
 /* ---------- GPU FX：零CPU逐帧，静态attribute+uTime ---------- */
@@ -478,13 +476,13 @@ function gpuPoints(n,vert,frag,order){
  g.setAttribute('position',new THREE.BufferAttribute(pos,3));
  g.setAttribute('aDat',new THREE.BufferAttribute(dat,4));
  var m=new THREE.ShaderMaterial({transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,
-  uniforms:{uTime:{value:0},uPx:{value:800},uPink:{value:0},uGold:{value:0},uTreeH:{value:8}},
+  uniforms:{uTime:{value:0},uPx:{value:800},uPink:{value:0},uGold:{value:0},uTreeH:{value:8},uCamAz:{value:0}},
   vertexShader:vert,fragmentShader:frag});
  var pts=new THREE.Points(g,m);pts.renderOrder=order;pts.frustumCulled=false;scene.add(pts);
  gpuMats.push(m);return pts;}
 var FX_FRAG='varying vec4 vC;void main(){float d=length(gl_PointCoord-0.5);'+
  'float a=smoothstep(0.5,0.06,d)*vC.a;if(a<0.003)discard;gl_FragColor=vec4(vC.rgb*a,a);}';
-var HEAD='attribute vec4 aDat;uniform float uTime,uPx,uPink,uGold,uTreeH;varying vec4 vC;'+
+var HEAD='attribute vec4 aDat;uniform float uTime,uPx,uPink,uGold,uTreeH,uCamAz;varying vec4 vC;'+
  'float ss(float a,float b,float x){float p=clamp((x-a)/(b-a),0.0,1.0);return p*p*(3.0-2.0*p);}';
 
 /* 开场骨架：只有一条不断层的螺旋光圈（无层环、无中轴）。
@@ -492,7 +490,7 @@ var HEAD='attribute vec4 aDat;uniform float uTime,uPx,uPink,uGold,uTreeH;varying
    星再螺旋上升，轨迹留痕，光圈随笔尖慢慢显现出来。
    全部粒子布在同一条螺旋线上（芯/中/晕只是线宽层次），按弧长均匀
    布点保证不断层。position=(螺旋参数f, 出生时刻, 0)，aDat=(种子,抖动)。 */
-var SKEL_N=IS_MOBILE?9000:15000;
+var SKEL_N=IS_MOBILE?16000:24000;
 var skelPts=gpuPoints(SKEL_N,HEAD+starGLSL()+
  'uniform float uMirror;'+
  'void main(){float fv=position.x;float birth=position.y;'+
@@ -501,24 +499,32 @@ var skelPts=gpuPoints(SKEL_N,HEAD+starGLSL()+
  'float r=0.07+3.78*pow(fv,1.18);'+
  'float th='+DRAW_TH0.toFixed(5)+'+'+(2*Math.PI*DRAW_TURNS).toFixed(5)+'*fv;'+
  'vec3 base=vec3(cos(th)*r,mix(7.35,0.12,fv),sin(th)*r);'+
- 'float width=(0.04+0.16*fv)*(cls<0.5?0.28:(cls<1.5?0.75:1.7));'+
+ 'float width=(0.035+0.13*fv)*(cls<0.5?0.16:(cls<1.5?0.55:1.35));'+
  'base+=jit*vec3(width,width*0.55,width);'+
- 'float alpha=cls<0.5?0.88:(cls<1.5?0.46:0.13);'+
- 'float psize=cls<0.5?1.55:(cls<1.5?1.15:3.2);'+
+ 'float alpha=cls<0.5?0.95:(cls<1.5?0.52:0.16);'+
+ 'float psize=cls<0.5?2.30:(cls<1.5?1.70:3.8);'+
  'alpha*=0.88+0.22*sin(uTime*5.0+fv*42.0);'+
  /* 星上升慢慢显现：每粒出生后约0.5秒渐亮，不是瞬间点亮 */
- 'float born=ss(birth,birth+0.50,uTime);'+
+ 'float born=ss(birth,birth+0.16,uTime);'+
  'float headGlow=uTime<2.65?0.0:exp(-max(uTime-birth,0.0)*1.4);'+
  'float tw=0.82+0.22*sin(uTime*2.4+seed*80.0);'+
  'float fadeIn=ss(0.03,0.40,uTime);'+
- 'float cDelay=(1.0-clamp(base.y/7.35,0.0,1.0))*0.38+seed*0.22;'+
- 'float cp=ss(1.15+cDelay,2.30+cDelay*0.6,uTime);'+
+ 'float cDelay=(1.0-clamp(base.y/7.35,0.0,1.0))*0.30+seed*0.15;'+
+ 'float cp=ss(1.15+cDelay,2.52,uTime);'+
  'float vis;'+
- 'if(uTime<2.65){float rot=cp*2.4;float cs2=cos(rot),sn2=sin(rot);'+
- ' base.xz=mat2(cs2,-sn2,sn2,cs2)*base.xz;'+
- /* 星已开始向下走：光圈粒子追移动的星汇聚，散布近星、不堆亮团 */
- ' base=mix(base,starP(uTime)+jit*0.55,pow(cp,1.35));'+
- ' vis=fadeIn*(1.0-ss(0.55,0.92,cp))*(1.0-0.55*cp);}'+
+ 'if(uTime<2.65){'+
+ /* 散粒真正汇聚到移动的星身上：目标=星心+星体内落点，全程可见，
+    到达星体后才融入熄灭（不提前消失、不给星增亮加密） */
+ ' vec3 rgt=vec3(cos(uCamAz),0.0,-sin(uCamAz));'+
+ ' vec3 pen=starP(uTime);'+
+ ' vec3 center=pen-rgt*(-0.482)-vec3(0.0,-0.663,0.0);'+
+ ' vec3 land=center+rgt*(jit.x*0.85)+vec3(0.0,jit.y*0.85,0.0)+vec3(sin(uCamAz),0.0,cos(uCamAz))*(jit.z*0.10);'+
+ ' float ease=cp*cp*(3.0-2.0*cp);'+
+ ' vec3 mid=mix(base,land,ease);'+
+ ' float swirl=sin(cp*3.14159)*(0.35+0.65*seed);'+
+ ' mid+=vec3(cos(seed*40.0+cp*5.0),sin(seed*31.0+cp*4.0)*0.6,sin(seed*40.0+cp*5.0))*swirl*0.22;'+
+ ' base=mid;'+
+ ' vis=fadeIn*(1.0-0.30*cp)*(1.0-ss(0.985,1.0,cp)*0.92);}'+
  /* 星上升画光圈：笔尖到处慢慢显现；真树长成后光圈融入树体淡出 */
  'else vis=born*(1.0-ss(8.90,9.65,uTime));'+
  'vec3 col=mix(vec3(0.62,0.84,1.24),vec3(0.95,0.97,1.05),seed*0.55+headGlow*0.3);'+
@@ -535,7 +541,7 @@ skelPts.material.uniforms.uMirror={value:0};
 (function(){var posA=skelPts.geometry.attributes.position.array;
  var datA=skelPts.geometry.attributes.aDat.array;
  for(var i=0;i<SKEL_N;i++){
-  var param=1-DRAW_TABLE.arcInv(rnd()); /* 按弧长均匀：不断层 */
+  var param=1-DRAW_TABLE.arcInv((i+0.15+rnd()*0.7)/SKEL_N); /* 分层弧长布点：完整无断层无微小空缺 */
   posA[i*3]=param;posA[i*3+1]=birthTimeOfF(param);posA[i*3+2]=0;
   datA[i*4]=rnd();datA[i*4+1]=rnd()-0.5;datA[i*4+2]=rnd()-0.5;datA[i*4+3]=rnd()-0.5;}
  skelPts.geometry.attributes.position.needsUpdate=true;
@@ -563,63 +569,66 @@ gpuPoints(900,HEAD+starGLSL()+
    外半径0.76（比例稍小、粒子加密看清外形），填充面+描边轮廓，中心压暗防曝光，
    颜色/透明度克制，不靠Bloom冲成一团光。成树后同一颗粒子星坐树顶，
    随粉金/暖金段变色，全程同一颗星。 */
-var STAR_N=IS_MOBILE?2200:3600;
+var STAR_N=IS_MOBILE?5600:9000;
 var starPts=gpuPoints(STAR_N,HEAD+starGLSL()+
- 'void main(){vec3 c=starP(uTime);'+
- /* 9.40→9.90 交接到树顶位置，之后常驻树顶 */
+ 'void main(){vec3 pen=starP(uTime);'+
+ /* 星是三维粒子模型、只露二维正面：平面始终朝向相机，微挤出厚度。
+    下方两角之一（左下角尖 penLocal=(-0.482,-0.663)）精确落在骨架上，
+    沿骨架螺旋上升把光圈画出来。 */
+ 'vec3 rgt=vec3(cos(uCamAz),0.0,-sin(uCamAz));'+
+ 'vec3 fwd=vec3(sin(uCamAz),0.0,cos(uCamAz));'+
+ 'vec3 c=pen-rgt*(-0.482)-vec3(0.0,-0.663,0.0);'+
  'vec3 topPos=vec3(0.0,uTreeH+0.14-0.34*uGold,0.0);'+
  'c=mix(c,topPos,ss(9.40,9.90,uTime));'+
- 'float lx=position.x;float ly=position.y;float ang=position.z;'+
+ 'float lx=position.x;float ly=position.y;'+
  'float seed=aDat.x;float kind=aDat.y;float rad=aDat.z;float thick=aDat.w;'+
- 'float breathe=1.0+0.018*sin(uTime*2.0+seed*6.28);'+
+ 'float breathe=1.0+0.012*sin(uTime*2.0+seed*6.28);'+
  'lx*=breathe;ly*=breathe;'+
- 'float ca=cos(ang),sa=sin(ang);'+
- 'vec3 off=vec3(lx*ca,ly,-lx*sa)+vec3(sa,0.0,ca)*(thick+0.012*sin(uTime*2.6+seed*40.0));'+
+ 'vec3 off=rgt*lx+vec3(0.0,ly,0.0)+fwd*(thick+0.008*sin(uTime*2.6+seed*40.0));'+
  'vec3 p=c+off;'+
  'float vis=ss(0.03,0.40,uTime);'+
  'float tw2=0.82+0.18*sin(uTime*2.8+seed*90.0);'+
  /* kind:0填充面 1描边轮廓 2内层闪点；中心压暗，边缘定义星形 */
- 'float alpha=(kind<0.5?0.34:(kind<1.5?0.62:0.46))*(0.65+0.35*rad)*tw2*vis;'+
+ 'float alpha=(kind<0.5?0.30:(kind<1.5?0.58:0.42))*(0.65+0.35*rad)*tw2*vis;'+
  'vec3 ice=kind<0.5?vec3(0.58,0.78,1.08):vec3(0.80,0.91,1.14);'+
  'vec3 col=mix(ice,vec3(0.92,0.55,0.66),uPink*0.45);'+
  'col=mix(col,vec3(0.94,0.70,0.36),uGold);'+
  'vC=vec4(col,alpha);'+
  'vec4 mv=modelViewMatrix*vec4(p,1.0);'+
- 'float ps=(kind<0.5?1.18:(kind<1.5?1.42:1.12))*uPx*0.055/max(1.0,-mv.z);'+
- 'gl_PointSize=clamp(ps,1.2,3.6);gl_Position=projectionMatrix*mv;}',FX_FRAG,6);
+ 'float ps=(kind<0.5?1.35:(kind<1.5?1.65:1.25))*uPx*0.055/max(1.0,-mv.z);'+
+ 'gl_PointSize=clamp(ps,1.3,4.2);gl_Position=projectionMatrix*mv;}',FX_FRAG,6);
 (function(){var posA=starPts.geometry.attributes.position.array;
  var datA=starPts.geometry.attributes.aDat.array;
- var R=0.76,rIn=R*0.40,V=[];
- for(var k=0;k<10;k++){var rr=k%2?rIn:R,a=-Math.PI/2+k*Math.PI/5;
+ var R=0.82,rIn=R*0.40,V=[];
+ for(var k=0;k<10;k++){var rr=k%2?rIn:R,a=Math.PI/2-k*Math.PI/5; /* 尖角朝上 */
   V.push([Math.cos(a)*rr,Math.sin(a)*rr]);}
  function fillPt(scale){var tri=Math.floor(rnd()*10);
   var A=V[tri],B=V[(tri+1)%10],r1=Math.sqrt(rnd()),r2=rnd();
   return [(r1*(1-r2)*A[0]+r1*r2*B[0])*scale,(r1*(1-r2)*A[1]+r1*r2*B[1])*scale];}
  for(var i=0;i<STAR_N;i++){var u=rnd(),kind,pt;
-  if(u<0.45){kind=0;pt=fillPt(1);}
-  else if(u<0.90){kind=1;var e=Math.floor(rnd()*10),eu=rnd();
+  if(u<0.35){kind=0;pt=fillPt(1);}
+  else if(u<0.92){kind=1;var e=Math.floor(rnd()*10),eu=rnd();
    var A2=V[e],B2=V[(e+1)%10];
-   pt=[A2[0]+(B2[0]-A2[0])*eu+(rnd()+rnd()-1)*0.011,
-       A2[1]+(B2[1]-A2[1])*eu+(rnd()+rnd()-1)*0.011];}
+   pt=[A2[0]+(B2[0]-A2[0])*eu+(rnd()+rnd()-1)*0.008,
+       A2[1]+(B2[1]-A2[1])*eu+(rnd()+rnd()-1)*0.008];}
   else{kind=2;pt=fillPt(0.55);}
   posA[i*3]=pt[0];posA[i*3+1]=pt[1];
-  posA[i*3+2]=(i%3)*Math.PI/3; /* 0°/60°/120° 三面交叉 */
+  posA[i*3+2]=0; /* 单一二维正面 */
   datA[i*4]=rnd();datA[i*4+1]=kind;
   datA[i*4+2]=Math.min(1,Math.hypot(pt[0],pt[1])/R);
-  datA[i*4+3]=(rnd()-0.5)*0.07;}
+  datA[i*4+3]=(rnd()-0.5)*0.05;}
  starPts.geometry.attributes.position.needsUpdate=true;
  starPts.geometry.attributes.aDat.needsUpdate=true;})();
 
-/* 金色流星绕树 1.6圈 */
-gpuPoints(320,HEAD+
+/* 成型后光点沿骨架光圈螺旋上升（在骨架上，不在外围） */
+gpuPoints(420,HEAD+starGLSL()+
  'void main(){float lag=aDat.x*0.8;float mt=uTime-lag;'+
  'float mp=clamp((mt-19.86)/4.5,0.0,1.0);'+
- 'float ma=-2.2+mp*6.28318*1.6;float mr=4.3-2.9*mp;'+
- 'vec3 p=vec3(cos(ma)*mr,0.5+mp*uTreeH*0.92,sin(ma)*mr)+(vec3(aDat.y,aDat.z,aDat.w)-0.5)*lag*0.55;'+
+ 'vec3 p=spiralP(1.0-mp)+(vec3(aDat.y,aDat.z,aDat.w)-0.5)*lag*0.10;'+
  'float vis=step(19.86,mt)*(1.0-ss(24.3,24.75,uTime))*(1.0-aDat.x*0.85);'+
  'vC=vec4(1.0,0.82,0.42,vis*0.9);'+
  'vec4 mv=modelViewMatrix*vec4(p,1.0);'+
- 'gl_PointSize=clamp((1.8-aDat.x)*uPx*0.055/max(1.0,-mv.z),1.0,5.0);gl_Position=projectionMatrix*mv;}',FX_FRAG,2);
+ 'gl_PointSize=clamp((2.6-aDat.x*1.4)*uPx*0.055/max(1.0,-mv.z),1.2,6.0);gl_Position=projectionMatrix*mv;}',FX_FRAG,2);
 
 /* 线框弧线+水平圈：静态参数，GPU 展开 */
 gpuPoints(1500,HEAD+
@@ -806,7 +815,7 @@ function renderAt(t){
  ring1.material.opacity=ringA*0.13;ring2.material.opacity=ringA*0.055;
  ring1.material.color.setRGB(lerp(0.62,1.0,st.gold),lerp(0.77,0.80,st.gold),lerp(1.0,0.45,st.gold));
  ring2.material.color.copy(ring1.material.color);
- gpuMats.forEach(function(m){m.uniforms.uTime.value=t;m.uniforms.uPink.value=st.pink;m.uniforms.uGold.value=st.gold;m.uniforms.uTreeH.value=st.treeH;});
+ gpuMats.forEach(function(m){m.uniforms.uTime.value=t;m.uniforms.uPink.value=st.pink;m.uniforms.uGold.value=st.gold;m.uniforms.uTreeH.value=st.treeH;if(m.uniforms.uCamAz)m.uniforms.uCamAz.value=orbit.az;});
  skelPts.visible=skelMirror.visible=t<9.75; /* 骨架融入真树后停绘 */
  /* 孤星/树顶星为粒子星（gpuMats统一驱动），无贴图精灵 */
  applyCamera();
