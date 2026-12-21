@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>V18 独立树体测试（只有树）</title>
+<style>
+ html,body{margin:0;height:100%;background:#070b16;overflow:hidden;font-family:system-ui,sans-serif}
+ #c{position:fixed;inset:0;display:block}
+ #info{position:fixed;left:10px;top:10px;color:#cfe6ff;font-size:12px;line-height:1.6;background:rgba(10,16,32,.55);padding:8px 10px;border-radius:8px;pointer-events:none;white-space:pre}
+ #bar{position:fixed;left:50%;transform:translateX(-50%);bottom:14px;display:flex;gap:8px}
+ button{background:rgba(20,32,56,.85);color:#e8f3ff;border:1px solid #3a5a8a;border-radius:999px;padding:8px 16px;font-size:14px}
+ button.on{background:#2c5aa0}
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}</script>
+</head><body>
+<canvas id="c"></canvas>
+<div id="info">V18 独立树体测试 · 只有树</div>
+<div id="bar">
+ <button data-view="front">正面</button><button data-view="side">侧面</button>
+ <button data-view="oblique">斜角</button><button id="rot">旋转</button>
+</div>
+<script>
+/* V18_GENERATOR_START */
+function generateV18(TREE_N){
+ var seed=20261222;
+ function rnd(){seed=(seed*1664525+1013904223)>>>0;return seed/4294967296;}
+ function clamp(x,a,b){return Math.min(b,Math.max(a,x));}
+ function sstep(a,b,x){var p=clamp((x-a)/(b-a),0,1);return p*p*(3-2*p);}
+ function gauss(){var u=0,v=0;while(!u)u=rnd();while(!v)v=rnd();return Math.sqrt(-2*Math.log(u))*Math.cos(2*Math.PI*v);}
+ var CS=[0,0.10,0.20,0.30,0.40,0.50,0.60,0.70,0.80,0.85,0.90,0.95,1.00];
+ var CR=[3.05/0.96,2.890,2.710,2.510,2.310,2.100,1.840,1.520,1.080,0.800,0.540,0.290,0.070];
+ var CM=(function(){var d=[],m=[],i;for(i=0;i<12;i++)d.push((CR[i+1]-CR[i])/(CS[i+1]-CS[i]));
+  m[0]=d[0];m[12]=d[11];
+  for(i=1;i<12;i++){var h0=CS[i]-CS[i-1],h1=CS[i+1]-CS[i],w1=2*h1+h0,w2=h1+2*h0;
+   m[i]=(w1+w2)/(w1/d[i-1]+w2/d[i]);}return m;})();
+ function Renv(s){s=clamp(s,0,1);var i=0;while(i<11&&s>CS[i+1])i++;
+  var h=CS[i+1]-CS[i],t=(s-CS[i])/h,t2=t*t,t3=t2*t;
+  var r=(2*t3-3*t2+1)*CR[i]+(t3-2*t2+t)*h*CM[i]+(-2*t3+3*t2)*CR[i+1]+(t3-t2)*h*CM[i+1];
+  var B=1-0.04*(1-sstep(0,0.08,s));return r*B;}
+ function bez(P0,P1,P2,u){var a=(1-u)*(1-u),b=2*(1-u)*u,c=u*u;
+  return [a*P0[0]+b*P1[0]+c*P2[0],a*P0[1]+b*P1[1]+c*P2[1],a*P0[2]+b*P1[2]+c*P2[2]];}
+ function bezTan(P0,P1,P2,u){return [2*(1-u)*(P1[0]-P0[0])+2*u*(P2[0]-P1[0]),
+  2*(1-u)*(P1[1]-P0[1])+2*u*(P2[1]-P1[1]),2*(1-u)*(P1[2]-P0[2])+2*u*(P2[2]-P1[2])];}
+ function xOf(p){return Math.hypot(p[0],p[2])/Renv(clamp(p[1]/7.43,0,1));}
+ var quotas=[[0,0.10,26],[0.10,0.20,25],[0.20,0.30,23],[0.30,0.40,21],[0.40,0.50,19],[0.50,0.60,17],[0.60,0.70,15],[0.70,0.80,12],[0.80,0.85,4],[0.85,0.90,3],[0.90,0.95,2],[0.95,1.00,1]];
+ var branches=[],idx=0;
+ quotas.forEach(function(q){for(var j=0;j<q[2];j++,idx++){
+  var s0=q[0]+(j+rnd())/q[2]*(q[1]-q[0]);s0=clamp(s0,0.005,0.995);
+  var th=idx*2.399963+(rnd()-0.5)*0.12;
+  var L;do{L=0.925+gauss()*0.045;}while(L<0.84||L>1.08);
+  var droopB=s0<0.30?0.055:(s0<0.60?0.035:(s0<0.85?0.020:0.008));
+  var liftB=s0<0.30?0.030:(s0<0.60?0.028:(s0<0.85?0.032:0.040));
+  var droop=droopB*(0.7+0.6*rnd()),lift=liftB*(0.7+0.6*rnd()),bend=(rnd()-0.5)*0.20;
+  var sTip=clamp(s0-droop,0.005,0.995),rTip=L*Renv(sTip);
+  var P0=[Math.cos(th)*0.12*Renv(s0),7.43*s0,Math.sin(th)*0.12*Renv(s0)];
+  var P2=[Math.cos(th+bend)*rTip,7.43*sTip,Math.sin(th+bend)*rTip];
+  var P1=[Math.cos(th+0.5*bend)*0.55*rTip,7.43*s0+7.43*lift,Math.sin(th+0.5*bend)*0.55*rTip];
+  branches.push({id:idx,s0:s0,th:th,L:L,P0:P0,P1:P1,P2:P2,tipX:xOf(P2)});
+ }});
+ function arcRemaining(br,u){var prev=bez(br.P0,br.P1,br.P2,u),sum=0;
+  for(var i=1;i<=32;i++){var uu=u+(1-u)*i/32,p=bez(br.P0,br.P1,br.P2,uu);
+   sum+=Math.hypot(p[0]-prev[0],p[1]-prev[1],p[2]-prev[2]);prev=p;}return sum;}
+ function solveK(Q0,Q1,Q2,target){
+  function xk(k){return xOf([Q0[0]+k*(Q2[0]-Q0[0]),Q0[1]+k*(Q2[1]-Q0[1]),Q0[2]+k*(Q2[2]-Q0[2])]);}
+  if(xk(1)<=target)return 1;
+  var best=-1;
+  for(var k=0.995;k>=0.005;k-=0.005){if(xk(k)<=target-0.002){best=k;break;}}
+  if(best>0){for(var k2=best+0.0045;k2>best;k2-=0.0005){if(xk(k2)<=target-0.002){best=k2;break;}}}
+  else{for(var k3=0.05;k3>0;k3-=0.001){if(xk(k3)<=target-0.002){best=k3;break;}}}
+  if(best<0)best=0;
+  var tries=0;while(best>0&&xk(best)>1.10&&tries<10){best*=0.9;tries++;}
+  return best;
+ }
+ var sides=[],stats={main:168,sideTarget:703,side:0,forkCounts:[0,0,0,0],forkTarget:[236,168,168,131],
+  softTrigger:0,redrawDist:{},rejectQ0:0,fallback:0,scanFail:0,assertFail:0};
+ var forkU=[0.35,0.55,0.75,0.90],rho=[0.45,0.38,0.30,0.22];
+ branches.forEach(function(br){
+  var counts=br.s0<0.30?[2,1,1,1]:(br.s0<0.60?[1,1,1,1]:(br.s0<0.85?[1,1,1,0]:[0,1,1,0]));
+  counts.forEach(function(cnt,fi){for(var c=0;c<cnt;c++){
+   var uJ=clamp(forkU[fi]+(rnd()-0.5)*0.08,0.05,0.98);
+   var sampleIdx=Math.round(uJ*192),u=sampleIdx/192;
+   var Q0=bez(br.P0,br.P1,br.P2,u);
+   if(xOf(Q0)>1.10){stats.rejectQ0++;return;}
+   var candidates=[];
+   for(var attempt=0;attempt<9;attempt++){
+    var tan=bezTan(br.P0,br.P1,br.P2,u);
+    var sign=(fi+c)%2?1:-1;if(rnd()<0.20)sign=-sign;
+    var dev=sign*(25+30*rnd())*Math.PI/180;
+    var cs=Math.cos(dev),sn=Math.sin(dev);
+    var dir=[tan[0]*cs+tan[2]*sn,tan[1],-tan[0]*sn+tan[2]*cs];
+    var horiz=Math.hypot(dir[0],dir[2])||1;
+    var elev=(5+10*rnd())*Math.PI/180;
+    dir=[dir[0]/horiz*Math.cos(elev),Math.sin(elev),dir[2]/horiz*Math.cos(elev)];
+    var len=rho[fi]*arcRemaining(br,u)*(0.85+0.30*rnd());
+    var Q2=[Q0[0]+dir[0]*len,Q0[1]+dir[1]*len-len*0.05,Q0[2]+dir[2]*len];
+    var Q1=[Q0[0]+dir[0]*len*0.5,Q0[1]+dir[1]*len*0.5+len*0.08,Q0[2]+dir[2]*len*0.5];
+    var xRaw=xOf(Q2),target=xRaw>1?1+0.5*(xRaw-1):xRaw;
+    var k=xRaw>1?solveK(Q0,Q1,Q2,target):1;
+    candidates.push({Q0:Q0,Q1:Q1,Q2:Q2,k:k,xRaw:xRaw,attempt:attempt});
+    if(k>=0.80)break;
+   }
+   var chosen=candidates[candidates.length-1];
+   if(chosen.k<0.80){
+    chosen=candidates.reduce(function(a,b){return b.xRaw<a.xRaw?b:a;});
+    var target2=Math.min(1.10,chosen.xRaw>1?1+0.5*(chosen.xRaw-1):chosen.xRaw);
+    chosen.k=solveK(chosen.Q0,chosen.Q1,chosen.Q2,1.10);
+    stats.fallback++;
+   }
+   stats.redrawDist[chosen.attempt]=(stats.redrawDist[chosen.attempt]||0)+1;
+   if(chosen.xRaw>1)stats.softTrigger++;
+   var k=chosen.k;
+   var FQ1=[Q0[0]+k*(chosen.Q1[0]-Q0[0]),Q0[1]+k*(chosen.Q1[1]-Q0[1]),Q0[2]+k*(chosen.Q1[2]-Q0[2])];
+   var FQ2=[Q0[0]+k*(chosen.Q2[0]-Q0[0]),Q0[1]+k*(chosen.Q2[1]-Q0[1]),Q0[2]+k*(chosen.Q2[2]-Q0[2])];
+   var xFinal=xOf(FQ2);
+   if(xFinal>1.10){stats.assertFail++;return;}
+   sides.push({branch:br.id,fork:fi,u:u,Q0:Q0,Q1:FQ1,Q2:FQ2,x:xFinal,xRaw:chosen.xRaw,k:k});
+   stats.forkCounts[fi]++;stats.side++;
+  }});});
+ /* skirt sampling check, adapt density */
+ function wSkirt(s){var x=clamp(s/0.4,0,1);return Math.pow(Math.sin(Math.PI*x),1.5);}
+ function maxDisp(mainPts,sidePts){
+  var mxM=0,mxS=0;
+  branches.forEach(function(br){var prev=null;
+   for(var i=0;i<mainPts;i++){var p=bez(br.P0,br.P1,br.P2,i/(mainPts-1));
+    if(prev){var d=Math.max(Math.hypot(p[0],p[2]),Math.hypot(prev[0],prev[2]))*
+      Math.abs(0.05*(wSkirt(p[1]/7.43)-wSkirt(prev[1]/7.43)));if(d>mxM)mxM=d;}prev=p;}});
+  sides.forEach(function(sd){var prev=null;
+   for(var i=0;i<sidePts;i++){var p=bez(sd.Q0,sd.Q1,sd.Q2,i/(sidePts-1));
+    if(prev){var d=Math.max(Math.hypot(p[0],p[2]),Math.hypot(prev[0],prev[2]))*
+      Math.abs(0.05*(wSkirt(p[1]/7.43)-wSkirt(prev[1]/7.43)));if(d>mxS)mxS=d;}prev=p;}});
+  return [mxM,mxS];
+ }
+ var mainPts=193,sidePts=65,disp=maxDisp(mainPts,sidePts);
+ while((disp[0]>0.001||disp[1]>0.001)&&mainPts<3000){mainPts=mainPts*2-1;sidePts=sidePts*2-1;disp=maxDisp(mainPts,sidePts);}
+ stats.mainSamplePts=mainPts;stats.sideSamplePts=sidePts;
+ stats.mainMaxDisp=disp[0];stats.sideMaxDisp=disp[1];
+ function pct(arr,p){var a=arr.slice().sort(function(x,y){return x-y;});return a[Math.min(a.length-1,Math.floor(p*a.length))];}
+ var mainX=branches.map(function(b){return b.tipX;}),sideX=sides.map(function(s){return s.x;});
+ stats.mainTip={median:pct(mainX,0.5),p95:pct(mainX,0.95),max:Math.max.apply(null,mainX),over110:mainX.filter(function(x){return x>1.10;}).length};
+ stats.sideTip={median:pct(sideX,0.5),p95:pct(sideX,0.95),max:Math.max.apply(null,sideX),over110:sideX.filter(function(x){return x>1.10;}).length};
+ stats.contour=[0,0.1,0.2,0.3,0.4,0.5,0.6,0.7,0.8,0.85,0.9,0.95,1].map(function(s){
+  return {s:s,D:2*Renv(s),Dskirt:2*Renv(s)*(1+0.05*wSkirt(s))};});
+ /* particles */
+ var counts={kind1:Math.round(TREE_N*0.085),kind4:Math.round(TREE_N*0.57),kind0:Math.round(TREE_N*0.14),
+  kind2:Math.round(TREE_N*0.06)};counts.kind3=TREE_N-counts.kind1-counts.kind4-counts.kind0-counts.kind2;
+ var k4main=Math.round(counts.kind4*0.35),k4side=Math.round(counts.kind4*0.45),k4tip=counts.kind4-k4main-k4side;
+ var P=[]; /* {pos,kind,group,attachS,hardExclude,x,v} */
+ function scatter(p,sigma){return [p[0]+gauss()*sigma,p[1]+gauss()*sigma*0.7,p[2]+gauss()*sigma];}
+ var i;
+ for(i=0;i<k4main;i++){var br=branches[Math.floor(rnd()*168)],u=Math.pow(rnd(),0.8);
+  var p=bez(br.P0,br.P1,br.P2,u),sig=0.09-0.06*u;
+  P.push({pos:scatter(p,sig),kind:4,group:'k4main',attachS:clamp(p[1]/7.43,0,1),hard:false});}
+ for(i=0;i<k4side;i++){var sd=sides[Math.floor(rnd()*sides.length)],v=rnd();
+  var p2=bez(sd.Q0,sd.Q1,sd.Q2,v),sig2=0.09-0.06*v;
+  P.push({pos:scatter(p2,sig2),kind:4,group:'k4side',attachS:clamp(p2[1]/7.43,0,1),hard:v>0.85,v:v});}
+ var tips=branches.map(function(b){return b.P2;}).concat(sides.map(function(s){return s.Q2;}));
+ for(i=0;i<k4tip;i++){var tp=tips[Math.floor(rnd()*tips.length)];
+  P.push({pos:scatter(tp,0.035),kind:4,group:'k4tip',attachS:clamp(tp[1]/7.43,0,1),hard:true,tip:true});}
+ var lowSides=sides.filter(function(s){return branches[s.branch].s0<0.30;});
+ for(i=0;i<counts.kind1;i++){var sd1=lowSides[Math.floor(rnd()*lowSides.length)],v1=0.55+0.45*rnd();
+  var p3=bez(sd1.Q0,sd1.Q1,sd1.Q2,v1),pos3=scatter(p3,0.06),xx=xOf(pos3);
+  P.push({pos:pos3,kind:1,group:'kind1',attachS:clamp(p3[1]/7.43,0,1),hard:xx>=0.92,x:xx});}
+ for(i=0;i<counts.kind0;i++){var s=clamp(Math.pow(rnd(),0.9),0.01,0.99),a=rnd()*Math.PI*2;
+  var rr=Math.sqrt(rnd())*0.55*Renv(s);
+  P.push({pos:[Math.cos(a)*rr,7.43*s,Math.sin(a)*rr],kind:0,group:'kind0',attachS:s,hard:false});}
+ for(i=0;i<counts.kind2;i++){var tp2=tips[Math.floor(rnd()*tips.length)];
+  P.push({pos:scatter(tp2,0.08),kind:2,group:'kind2',attachS:clamp(tp2[1]/7.43,0,1),hard:true});}
+ /* aDepth */
+ var depthSpec={k4main:{quota:0.60,core:[0.55,0.85],outer:[0.15,0.30]},
+  k4side:{quota:0.55,core:[0.45,0.75],outer:[0.10,0.30]},
+  kind1:{quota:0.55,core:[0.45,0.65],outer:[0.15,0.30]},
+  kind0:{quota:0.40,core:[0.42,0.58],outer:[0.15,0.30]}};
+ stats.depth={};
+ Object.keys(depthSpec).forEach(function(g){
+  var spec=depthSpec[g],items=P.filter(function(p){return p.group===g;});
+  var cand=items.filter(function(p){return !p.hard;});
+  for(var j=cand.length-1;j>0;j--){var m=Math.floor(rnd()*(j+1)),tmp=cand[j];cand[j]=cand[m];cand[m]=tmp;}
+  var target=Math.round(items.length*spec.quota),coreN=Math.min(target,cand.length);
+  cand.slice(0,coreN).forEach(function(p){p.core=true;});
+  items.forEach(function(p){var r=p.core?spec.core:spec.outer;p.aDepth=r[0]+rnd()*(r[1]-r[0]);});
+  stats.depth[g]={total:items.length,candidates:cand.length,hardExcluded:items.length-cand.length,
+   target:target,core:coreN,gap:target-coreN,outer:items.length-coreN};
+ });
+ P.forEach(function(p){if(p.aDepth===undefined)p.aDepth=0.10+0.20*rnd();});
+ var depthWrite=P.filter(function(p){return p.core;}).length;
+ stats.depthWrite=depthWrite;stats.depthDenom=P.length;
+ stats.depthRatio=depthWrite/P.length;
+ stats.counts=counts;stats.k4={main:k4main,side:k4side,tip:k4tip};
+ stats.seed=20261222;stats.total=TREE_N;
+ stats.kind3Excluded=counts.kind3;stats.treeParticles=P.length;stats.budgetCap=TREE_N;
+ return {particles:P,stats:stats,branches:branches,sides:sides,Renv:Renv};
+}
+/* V18_GENERATOR_END */
+if(typeof module!=='undefined')module.exports={generateV18:generateV18};
+
+</script>
+<script type="module">
+import * as THREE from 'three';
+const q=new URLSearchParams(location.search);
+const IS_MOBILE=/Android|iPhone|iPad/i.test(navigator.userAgent)||Math.min(innerWidth,innerHeight)<600;
+const TREE_N=q.get('n')?parseInt(q.get('n')):(IS_MOBILE?24000:52000);
+const gen=generateV18(TREE_N), P=gen.particles, stats=gen.stats;
+
+/* 分层打散: kind x 高度带轮转交错, 降档 drawRange 前70% 各带均匀保留 */
+function stratifiedShuffle(arr){
+  const bands=new Map();
+  arr.forEach(p=>{const k=p.kind+'_'+Math.min(9,Math.floor(p.attachS*10));
+    if(!bands.has(k))bands.set(k,[]);bands.get(k).push(p);});
+  const keyed=[];
+  bands.forEach(l=>l.forEach((p,i)=>keyed.push({p,k:(i+0.5)/l.length})));
+  keyed.sort((a,b)=>a.k-b.k);
+  return keyed.map(x=>x.p);
+}
+const ordered=stratifiedShuffle(P);
+const N=ordered.length;
+const pos=new Float32Array(N*3), col=new Float32Array(N*3), misc=new Float32Array(N*4);
+const C={0:[0.45,0.65,1.0],1:[0.75,0.88,1.0],2:[1.0,0.9,0.65],4:[0.62,0.82,1.0]};
+ordered.forEach((p,i)=>{
+  pos.set(p.pos,i*3);
+  let c=C[p.kind].slice();
+  if(p.tip)c=[1.0,0.85,0.55];
+  if(p.group==='k4main')c=[0.55,0.78,1.0];
+  const b=p.kind===0?0.55:(p.kind===2?1.25:0.95);
+  col.set([c[0]*b,c[1]*b,c[2]*b],i*3);
+  misc.set([p.attachS,p.aDepth,p.kind,0.7+((i*2654435761)%1000)/1000*0.7],i*4);
+});
+const geo=new THREE.BufferGeometry();
+geo.setAttribute('position',new THREE.BufferAttribute(pos,3));
+geo.setAttribute('aColor',new THREE.BufferAttribute(col,3));
+geo.setAttribute('aMisc',new THREE.BufferAttribute(misc,4));
+
+const vert=`
+attribute vec3 aColor; attribute vec4 aMisc;
+uniform float uTime,uPx,uSkirtPhase,uDepthPass;
+varying vec3 vColor; varying float vDepth;
+float wSkirt(float s){float x=clamp(s/0.4,0.0,1.0);return pow(sin(3.14159265*x),1.5);}
+void main(){
+  vec3 p=position;
+  float K=1.0+0.05*uSkirtPhase*wSkirt(aMisc.x);
+  p.xz*=K;
+  vec4 mv=modelViewMatrix*vec4(p,1.0);
+  float tw=0.85+0.15*sin(uTime*2.0+aMisc.w*40.0);
+  vColor=aColor*tw;
+  vDepth=aMisc.y;
+  float ps=aMisc.w*uPx*0.055/max(1.0,-mv.z);
+  gl_PointSize=clamp(ps,1.2,4.6);
+  gl_Position=projectionMatrix*mv;
+}`;
+const frag=`
+precision highp float;
+uniform float uDepthPass;
+varying vec3 vColor; varying float vDepth;
+void main(){
+  vec2 d=gl_PointCoord-0.5; float r=length(d)*2.0;
+  if(uDepthPass>0.5){ if(vDepth<0.35||r>0.60) discard; gl_FragColor=vec4(0.0); return; }
+  float a=smoothstep(1.0,0.15,r);
+  gl_FragColor=vec4(vColor*a,a);
+}`;
+
+/* ===== 场景纯度: 只创建以下对象 ===== */
+const scene=new THREE.Scene();
+scene.background=new THREE.Color(0x070b16);
+const camera=new THREE.PerspectiveCamera(42,innerWidth/innerHeight,0.1,300);
+const renderer=new THREE.WebGLRenderer({canvas:document.getElementById('c'),antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio||1,IS_MOBILE?1.25:2));
+renderer.setSize(innerWidth,innerHeight);
+const treeGroup=new THREE.Group(); treeGroup.name='TREE_ONLY'; scene.add(treeGroup);
+const uniforms={uTime:{value:0},uPx:{value:innerHeight*(renderer.getPixelRatio())*1.30},
+  uSkirtPhase:{value:0},uDepthPass:{value:0}};
+const depthMat=new THREE.ShaderMaterial({vertexShader:vert,fragmentShader:frag,
+  uniforms:{...uniforms,uDepthPass:{value:1}},depthWrite:true,depthTest:true,colorWrite:false,transparent:false});
+const treeMat=new THREE.ShaderMaterial({vertexShader:vert,fragmentShader:frag,
+  uniforms,depthWrite:false,depthTest:true,transparent:true,blending:THREE.AdditiveBlending});
+const depthPts=new THREE.Points(geo,depthMat); depthPts.name='treeDepthPrepass'; depthPts.renderOrder=2;
+const treePts=new THREE.Points(geo,treeMat); treePts.name='treeParticles'; treePts.renderOrder=3;
+treeGroup.add(depthPts); treeGroup.add(treePts);
+/* ===== 场景对象清单结束: 无星/装饰/光带/文字/环境 ===== */
+
+const TARGET=new THREE.Vector3(0,3.55,0);
+function setView(v){
+  const dist=innerWidth<innerHeight?18.5:15.5, y=4.6;
+  const a=v==='side'?Math.PI/2:(v==='oblique'?Math.PI/4:0);
+  camera.position.set(Math.sin(a)*dist,y,Math.cos(a)*dist);
+  camera.lookAt(TARGET);
+  document.querySelectorAll('[data-view]').forEach(b=>b.classList.toggle('on',b.dataset.view===v));
+}
+setView(q.get('view')||'front');
+document.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>setView(b.dataset.view));
+let rotating=q.get('rot')==='1';
+const rotBtn=document.getElementById('rot');
+rotBtn.classList.toggle('on',rotating);
+rotBtn.onclick=()=>{rotating=!rotating;rotBtn.classList.toggle('on',rotating);};
+addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth,innerHeight);uniforms.uPx.value=innerHeight*renderer.getPixelRatio()*1.30;});
+
+const tier=q.get('tier')?parseFloat(q.get('tier')):1;
+if(tier<1)geo.setDrawRange(0,Math.floor(N*tier));
+const t0=performance.now();
+function frame(){
+  const t=q.get('t')!==null?parseFloat(q.get('t')):(performance.now()-t0)/1000;
+  uniforms.uTime.value=t;
+  const ph=Math.min(1,Math.max(0,(t-23.2)/2.2));
+  uniforms.uSkirtPhase.value=q.get('skirt')!==null?parseFloat(q.get('skirt')):ph*ph*(3-2*ph);
+  if(rotating&&q.get('t')===null)treeGroup.rotation.y+=0.003;
+  if(q.get('rotY'))treeGroup.rotation.y=parseFloat(q.get('rotY'));
+  renderer.render(scene,camera);
+  requestAnimationFrame(frame);
+}
+frame();
+const objs=[];scene.traverse(o=>objs.push(o.type+':'+(o.name||'')));
+document.getElementById('info').textContent=
+ 'V18 独立树体测试 · 只有树\n主枝 '+stats.main+' 侧枝 '+stats.side+'/'+stats.sideTarget+
+ ' 树粒子 '+N+' (预算上限 '+TREE_N+')\n场景对象: '+objs.join(', ');
+window.__v18={stats,sceneObjects:objs,particleCount:N,orderedKinds:ordered.map(p=>p.kind),
+  orderedS:ordered.map(p=>p.attachS)};
+</script></body></html>
