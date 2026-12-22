@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>对照版B · 满意版数据+fix2管线（只有树）</title>
+<style>
+ html,body{margin:0;height:100%;height:100dvh;background:#070b16;overflow:hidden;font-family:system-ui,sans-serif}
+ #c{position:fixed;inset:0;width:100%;height:100%;display:block}
+ #info{position:fixed;left:10px;top:10px;color:#cfe6ff;font-size:12px;line-height:1.6;background:rgba(10,16,32,.55);padding:8px 10px;border-radius:8px;pointer-events:none;white-space:pre}
+ #bar{position:fixed;left:50%;transform:translateX(-50%);bottom:14px;display:flex;gap:8px}
+ button{background:rgba(20,32,56,.85);color:#e8f3ff;border:1px solid #3a5a8a;border-radius:999px;padding:8px 16px;font-size:14px}
+ button.on{background:#2c5aa0}
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}</script>
+</head><body>
+<canvas id="c"></canvas>
+<div id="info">对照版B · 满意版数据 + fix2管线 · 只有树</div>
+<div id="bar">
+ <button data-view="front">正面</button><button data-view="side">侧面</button>
+ <button data-view="oblique">斜角</button><button id="rot">旋转</button>
+</div>
+<script type="module">
+
+import * as THREE from 'three';
+const q=new URLSearchParams(location.search);
+/* ---- 对照版B数据: 满意版树数据(同种子20261219/同生成逻辑/56000粒),
+   位置按满意版shader公式在CPU以uTime=0求值, 整体等比缩放 7.43/4.92 适配fix2相机;
+   aData.w=attachS(高度分数)按fix2管线编码 ---- */
+let seedB=20261219;
+const rngB=()=>{seedB|=0;seedB=seedB+0x6D2B79F5|0;let t=Math.imul(seedB^seedB>>>15,1|seedB);
+ t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};
+const NB=56000;
+const layerW=[.62,.78,.95,1.12,1.30,1.48,1.66];
+const layerCum=[];{let s=0;for(const w of layerW){s+=w;layerCum.push(s/layerW.reduce((x,y)=>x+y,0));}}
+function pickLayerB(){const r=rngB();for(let i=0;i<7;i++)if(r<layerCum[i])return i;return 6;}
+const SCALE_B=7.43/4.92;
+const ordered=[];
+for(let i=0;i<NB;i++){
+ const r=rngB();let kind=0;
+ if(r>.95)kind=3;else if(r>.83)kind=2;else if(r>.61)kind=1;else if(r>.58)kind=4;
+ let layer=pickLayerB(),s,ang=i*2.399963229728653+(rngB()-.5)*.22;
+ if(kind===2){layer=Math.floor(rngB()*3);s=rngB();}
+ else if(kind===1)s=.84+.16*Math.pow(rngB(),.7);
+ else if(kind===3)s=.25+.75*rngB();
+ else s=Math.pow(rngB(),.78);
+ const seed=rngB(), tint=rngB();
+ let p;
+ if(kind===2){
+  const f=s, a2=layer*2.094395+f*3.8*6.283185;
+  const rad=.14+1.98*Math.pow(f,1.20)+Math.sin(a2*3.)*.018;
+  p=[Math.cos(a2)*rad,4.92-f*4.52,Math.sin(a2)*rad];
+ }else{
+  const L=layer, topY=4.86-L*.63, hemY=topY-.74;
+  const rTop=.08+L*.23, rHem=.44+L*.27;
+  const freq=8+((L*3)%5);
+  const a2=ang;
+  const scallop=Math.sin(a2*freq+L*2.35);
+  const travel=Math.sin(a2*3.+L*1.7);
+  let rad=rTop+(rHem-rTop)*Math.pow(s,1.62);
+  rad*=1+.050*scallop*s*s+.012*travel*s;
+  const y=topY+(hemY-topY)*s+scallop*.085*s*s+travel*.016*s;
+  if(kind===4)rad*=.52+.30*seed;
+  p=[Math.cos(a2)*rad,y,Math.sin(a2)*rad];
+ }
+ const pos=[p[0]*SCALE_B,p[1]*SCALE_B,p[2]*SCALE_B];
+ ordered.push({pos,kind,tint,attachS:Math.min(1,Math.max(0,pos[1]/7.43))});
+}
+const stats={main:'-',side:'-',sideTarget:'-',extraUpper:0};
+const TREE_N=NB;
+const N=ordered.length;
+/* ===== 满意版渲染配方: position哑属性 + aData/aKind/aTint, shader内建位置 ===== */
+const aData=new Float32Array(N*4),aKind=new Float32Array(N),aTint=new Float32Array(N);
+ordered.forEach((p,i)=>{
+  aData.set([p.pos[0],p.pos[1],p.pos[2],p.attachS],i*4);
+  aKind[i]=p.kind;
+  aTint[i]=p.tint;
+});
+const geo=new THREE.BufferGeometry();
+geo.setAttribute('position',new THREE.BufferAttribute(new Float32Array(N*3),3));
+geo.setAttribute('aData',new THREE.BufferAttribute(aData,4));
+geo.setAttribute('aKind',new THREE.BufferAttribute(aKind,1));
+geo.setAttribute('aTint',new THREE.BufferAttribute(aTint,1));
+const VERT=`
+attribute vec4 aData; attribute float aKind; attribute float aTint;
+uniform float uTime,uPix,uSkirtPhase;
+varying float vKind; varying float vTint; varying float vAlpha; varying float vShade;
+float wSkirt(float s){float x=clamp(s/0.4,0.0,1.0);return pow(sin(3.14159265*x),1.5);}
+void main(){
+  vec3 p=aData.xyz;
+  float K=1.0+0.05*uSkirtPhase*wSkirt(aData.w);
+  p.xz*=K;
+  float alpha=0.85; float size=2.1; float shade=1.0;
+  if(aKind<0.5){alpha=0.62;size=1.9;shade=0.85;}
+  else if(aKind<1.5){alpha=0.82;size=2.0;shade=1.12;}
+  else if(aKind<2.5){alpha=0.95;size=2.4;shade=1.20;}
+  vec4 mv=modelViewMatrix*vec4(p,1.0);
+  float tw=0.85+0.15*sin(uTime*2.0+aTint*40.0);
+  gl_PointSize=clamp(size*uPix*tw*16.5/max(1.0,-mv.z),1.3,5.6);
+  vKind=aKind;vTint=aTint;vAlpha=alpha*(0.85+0.15*tw);vShade=shade;
+  gl_Position=projectionMatrix*mv;
+}`;
+const FRAG=`
+varying float vKind;varying float vTint;varying float vAlpha;varying float vShade;
+void main(){
+  float d=length(gl_PointCoord-0.5)*2.0;
+  float a=smoothstep(1.0,0.12,d)*vAlpha;
+  if(a<0.004)discard;
+  vec3 ice=mix(vec3(0.30,0.62,1.0),vec3(0.78,0.90,1.0),vTint);
+  vec3 gold=mix(vec3(1.0,0.62,0.24),vec3(1.0,0.88,0.58),vTint);
+  vec3 c=vKind>1.5&&vKind<2.5?gold:ice;
+  gl_FragColor=vec4(c*1.55*vShade*a,a);
+}`;
+/* ===== 场景纯度: 只创建以下对象 ===== */
+const scene=new THREE.Scene();
+const camera=new THREE.PerspectiveCamera(42,innerWidth/innerHeight,0.1,300);
+const renderer=new THREE.WebGLRenderer({canvas:document.getElementById('c'),
+  antialias:q.get('aa')!=='0',alpha:true,powerPreference:'high-performance'});
+renderer.setClearColor(0x070b16,1);
+const PRCAP=q.get('pr')?parseFloat(q.get('pr')):2;
+function applySize(){
+  const w=innerWidth,h=innerHeight,dpr=Math.min(devicePixelRatio||1,PRCAP);
+  renderer.setPixelRatio(dpr);renderer.setSize(w,h);
+  renderer.setViewport(0,0,w,h);renderer.setScissorTest(false);
+  camera.aspect=w/h;camera.updateProjectionMatrix();
+  uniforms.uPix.value=dpr*(h/900);
+}
+const treeGroup=new THREE.Group();treeGroup.name='TREE_ONLY';scene.add(treeGroup);
+const uniforms={uTime:{value:0},uPix:{value:1},uSkirtPhase:{value:0}};
+const USE_DEPTH=q.get('depth')!=='0';
+if(USE_DEPTH){
+  const depthMat=new THREE.ShaderMaterial({vertexShader:VERT,
+    fragmentShader:'void main(){if(length(gl_PointCoord-0.5)>0.42)discard;gl_FragColor=vec4(0.0);}',
+    uniforms,depthWrite:true,depthTest:true,colorWrite:false});
+  const depthPts=new THREE.Points(geo,depthMat);depthPts.name='treeDepthPrepass';
+  depthPts.renderOrder=1;depthPts.frustumCulled=false;treeGroup.add(depthPts);
+}
+const treeMat=new THREE.ShaderMaterial({vertexShader:VERT,fragmentShader:FRAG,uniforms,
+  transparent:true,depthWrite:false,depthTest:true,blending:THREE.AdditiveBlending});
+const treePts=new THREE.Points(geo,treeMat);treePts.name='treeParticles';
+treePts.renderOrder=2;treePts.frustumCulled=false;treeGroup.add(treePts);
+/* ===== 场景对象清单结束: 无星/装饰/光带/文字/环境 ===== */
+const TARGET=new THREE.Vector3(0,3.60,0);
+function fitDist(){
+  const aspect=innerWidth/Math.max(1,innerHeight),tanF=Math.tan(21*Math.PI/180);
+  return Math.max(9.2/(2*tanF),7.4/(2*tanF*aspect));
+}
+function setView(v){
+  const dist=fitDist(),a=v==='side'?Math.PI/2:(v==='oblique'?Math.PI/4:0);
+  camera.position.set(Math.sin(a)*dist,4.4,Math.cos(a)*dist);
+  camera.lookAt(TARGET);
+  document.querySelectorAll('[data-view]').forEach(b=>b.classList.toggle('on',b.dataset.view===v));
+}
+let curView=q.get('view')||'front';
+applySize();setView(curView);
+document.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>{curView=b.dataset.view;setView(curView);});
+let rotating=q.get('rot')==='1';
+const rotBtn=document.getElementById('rot');
+rotBtn.classList.toggle('on',rotating);
+rotBtn.onclick=()=>{rotating=!rotating;rotBtn.classList.toggle('on',rotating);};
+addEventListener('resize',()=>{applySize();setView(curView);showInfo();});
+const tier=q.get('tier')?parseFloat(q.get('tier')):1;
+if(tier<1)geo.setDrawRange(0,Math.floor(N*tier));
+const t0=performance.now();
+function frame(){
+  const t=q.get('t')!==null?parseFloat(q.get('t')):(performance.now()-t0)/1000;
+  uniforms.uTime.value=t;
+  const ph=Math.min(1,Math.max(0,(t-23.2)/2.2));
+  uniforms.uSkirtPhase.value=q.get('skirt')!==null?parseFloat(q.get('skirt')):ph*ph*(3-2*ph);
+  if(rotating&&q.get('t')===null)treeGroup.rotation.y+=0.003;
+  if(q.get('rotY'))treeGroup.rotation.y=parseFloat(q.get('rotY'));
+  renderer.render(scene,camera);
+  requestAnimationFrame(frame);
+}
+frame();
+function showInfo(){
+  const gl=renderer.getContext(),vp=gl.getParameter(gl.VIEWPORT),
+    psr=gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE),cv=renderer.domElement;
+  const objs=[];scene.traverse(o=>objs.push(o.type+':'+(o.name||'')));
+  document.getElementById('info').textContent=
+   '对照版B · 满意版数据 + fix2管线 · 只有树\n粒子 '+N+'/'+TREE_N+' (满意版56000)' +
+   '\n视口 '+innerWidth+'x'+innerHeight+' DPR '+(devicePixelRatio||1)+' 倍率 '+renderer.getPixelRatio()+
+   ' 缓冲 '+cv.width+'x'+cv.height+' GL视口 '+vp[0]+','+vp[1]+','+vp[2]+','+vp[3]+
+   '\n距离 '+fitDist().toFixed(1)+' 深度 '+(USE_DEPTH?'开':'关')+' 点尺寸范围 '+psr[0]+'-'+psr[1]+
+   ' WebGL2 '+(renderer.capabilities.isWebGL2?'是':'否')+
+   '\n对象: '+objs.join(', ');
+  window.__abB={stats,sceneObjects:objs,particleCount:N};
+}
+showInfo();
+</script></body></html>
